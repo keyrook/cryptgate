@@ -8,6 +8,7 @@ import {
   type GrantPolicy,
   type HttpMethod,
 } from '@cryptgate/engine';
+import { AirlockDiagram } from './AirlockDiagram.js';
 import { TotpRingCard } from './TotpRingCard.js';
 
 interface ArenaTabProps {
@@ -19,6 +20,7 @@ interface ArenaTabProps {
   onResetGrant: () => void;
   isGrantModified: boolean;
   evaluation: GateEvaluation;
+  killSwitch: boolean;
   customUrl: string;
   customMethod: HttpMethod;
   onChangeCustomUrl: (url: string) => void;
@@ -45,6 +47,17 @@ function renderBlackoutText(text: string): React.ReactNode {
   );
 }
 
+const LAMP_ORDER: Array<{ id: GateStage['id']; short: string }> = [
+  { id: 'kill-switch', short: 'KILL' },
+  { id: 'grant-expiry', short: 'TTL' },
+  { id: 'host-allowlist', short: 'HOST' },
+  { id: 'path-method-bounds', short: 'PATH' },
+  { id: 'human-approval', short: 'SEAL' },
+  { id: 'header-hardening', short: 'STRIP' },
+  { id: 'no-redirect', short: '3XX' },
+  { id: 'secret-scrubber', short: 'SCRUB' },
+];
+
 function stageLabel(status: GateStage['status']): string {
   switch (status) {
     case 'pass':
@@ -60,6 +73,14 @@ function stageLabel(status: GateStage['status']): string {
   }
 }
 
+function extractHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
 const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
 const APPROVAL_MODES: ApprovalMode[] = ['none', 'per-use', 'session'];
 
@@ -72,6 +93,7 @@ export function ArenaTab({
   onResetGrant,
   isGrantModified,
   evaluation,
+  killSwitch,
   customUrl,
   customMethod,
   onChangeCustomUrl,
@@ -87,6 +109,8 @@ export function ArenaTab({
   const [revealUpstream, setRevealUpstream] = useState(true);
   const [diffMode, setDiffMode] = useState<'wire' | 'mcp'>('wire');
   const [editingPolicy, setEditingPolicy] = useState(false);
+  const [showFullLog, setShowFullLog] = useState(false);
+  const [focusedLampId, setFocusedLampId] = useState<GateStage['id'] | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [liveTotpCode, setLiveTotpCode] = useState<string>('------');
 
@@ -118,6 +142,17 @@ export function ArenaTab({
       ),
     [scenario, customUrl, customMethod, activeGrant, evaluation],
   );
+
+  const stageById = useMemo(() => {
+    const map = new Map<GateStage['id'], GateStage>();
+    for (const s of evaluation.stages) map.set(s.id, s);
+    return map;
+  }, [evaluation.stages]);
+
+  // Default lamp focus to the decisive stage (last stage evaluated)
+  const activeStage =
+    (focusedLampId ? stageById.get(focusedLampId) : undefined) ??
+    evaluation.stages[evaluation.stages.length - 1];
 
   const handleCopyPermalink = async () => {
     if (typeof window === 'undefined') return;
@@ -165,7 +200,10 @@ export function ArenaTab({
                 key={item.id}
                 type="button"
                 className={`case-row ${item.id === scenario.id ? 'active' : ''}`}
-                onClick={() => onSelect(item.id)}
+                onClick={() => {
+                  setFocusedLampId(null);
+                  onSelect(item.id);
+                }}
               >
                 <div className="case-row-top">
                   <span className="case-num">
@@ -185,9 +223,9 @@ export function ArenaTab({
         </div>
       </aside>
 
-      {/* Right Desk: Active Case Evaluation */}
+      {/* Right Desk: Visual Schematic + Interactive Controls */}
       <div className="desk-main">
-        {/* Case Header + Grant Specification + Editable Live Request Bar */}
+        {/* Top Section: Header + Live SVG Airlock Schematic + Request Probe */}
         <section className="desk-section">
           <div className="case-heading-row">
             <div>
@@ -196,23 +234,36 @@ export function ArenaTab({
               </div>
               <h2 className="case-h2">{scenario.title}</h2>
             </div>
-            <span className={`stamp ${evaluation.verdict}`} style={{ marginTop: 4 }}>
+            <span className={`rubber-stamp ${evaluation.verdict}`}>
               {evaluation.verdict} · {evaluation.httpStatus}
             </span>
           </div>
 
-          <p className="case-lead">{scenario.attackNarrative}</p>
+          <p className="case-lead" style={{ marginBottom: 14 }}>
+            {scenario.subtitle}.
+          </p>
 
-          <div className="prompt-line">
-            <strong style={{ color: 'var(--ink)' }}>TRIGGER:</strong> {scenario.agentPrompt}
-          </div>
+          {/* LIVE VISUAL HERO: Animated SVG Airlock & Packet-Flow Schematic */}
+          <AirlockDiagram
+            agentName={scenario.request.agentName}
+            targetHost={extractHost(customUrl)}
+            grant={activeGrant}
+            evaluation={evaluation}
+            killSwitch={killSwitch}
+          />
 
-          <div className="section-bar" style={{ marginBottom: 6 }}>
+          {/* Compact Editable Request Bar + Policy Controls */}
+          <div className="section-bar" style={{ marginBottom: 8 }}>
             <span className="eyebrow">
-              Active Grant Policy {isGrantModified ? '· Modified' : ''}
+              Live Probe · {activeGrant.allowedHosts.join(', ') || '(no host)'} ·{' '}
+              {activeGrant.readOnly ? 'read-only' : 'scoped write'} · {activeGrant.approval}
             </span>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="act act-quiet" onClick={() => void handleCopyPermalink()}>
+              <button
+                type="button"
+                className="act act-quiet"
+                onClick={() => void handleCopyPermalink()}
+              >
                 {copiedLink ? 'Link copied' : 'Copy link'}
               </button>
               {isGrantModified && (
@@ -230,36 +281,13 @@ export function ArenaTab({
             </div>
           </div>
 
-          <div className="spec-strip">
-            <div className="spec-cell">
-              <span className="spec-k">Sealed Item</span>
-              <span className="spec-v" title={activeGrant.itemRef}>
-                {activeGrant.itemRef}
-              </span>
-            </div>
-            <div className="spec-cell">
-              <span className="spec-k">Allowed Host</span>
-              <span className="spec-v">{activeGrant.allowedHosts.join(', ') || '(empty)'}</span>
-            </div>
-            <div className="spec-cell">
-              <span className="spec-k">Path Bounds</span>
-              <span className="spec-v">{activeGrant.allowedPaths.join(', ') || '/*'}</span>
-            </div>
-            <div className="spec-cell">
-              <span className="spec-k">Policy Mode</span>
-              <span className="spec-v">
-                {activeGrant.readOnly ? 'read-only' : 'scoped write'} · {activeGrant.approval}
-              </span>
-            </div>
-          </div>
-
           {editingPolicy && (
             <div
               style={{
-                border: '1px solid var(--rule)',
+                border: '1px solid var(--rule-strong)',
                 background: 'var(--paper)',
                 padding: '12px 14px',
-                marginBottom: 14,
+                marginBottom: 12,
                 display: 'grid',
                 gridTemplateColumns: '1fr 1fr',
                 gap: 10,
@@ -304,7 +332,7 @@ export function ArenaTab({
               </div>
               <div>
                 <label className="field-label" htmlFor="edit-approval">
-                  Approval
+                  Approval Mode
                 </label>
                 <select
                   id="edit-approval"
@@ -338,7 +366,7 @@ export function ArenaTab({
                   checked={activeGrant.readOnly}
                   onChange={(e) => onUpdateGrant({ readOnly: e.target.checked })}
                 />
-                read-only
+                Enforce --read-only
               </label>
             </div>
           )}
@@ -378,7 +406,7 @@ export function ArenaTab({
           </div>
         </section>
 
-        {/* Human Clearance Slip (shown when paused for approval) */}
+        {/* Human Clearance Slip (when paused for approval) */}
         {evaluation.verdict === 'PENDING_APPROVAL' && evaluation.approvalTicket && (
           <section className="desk-section">
             <div className="clearance-slip" aria-live="polite">
@@ -439,6 +467,69 @@ export function ArenaTab({
           </section>
         )}
 
+        {/* 8 Hardware Indicator Lamps (replaces dense 8-row text table by default) */}
+        <section className="desk-section">
+          <div className="section-bar" style={{ marginBottom: 8 }}>
+            <span className="eyebrow">
+              Invariant Lamps · {evaluation.stages.length}/8 Checked
+            </span>
+            <button
+              type="button"
+              className="act act-quiet"
+              onClick={() => setShowFullLog((v) => !v)}
+            >
+              {showFullLog ? 'Hide full log' : 'Full log'}
+            </button>
+          </div>
+
+          <div className="lamp-bar" role="group" aria-label="Invariant stage lamps">
+            {LAMP_ORDER.map((lamp) => {
+              const stage = stageById.get(lamp.id);
+              const status = stage?.status ?? 'skip';
+              const isSelected = activeStage?.id === lamp.id;
+              return (
+                <button
+                  key={lamp.id}
+                  type="button"
+                  className={`lamp-cell ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setFocusedLampId(lamp.id)}
+                  title={stage ? `${stage.label}: ${stage.detail}` : `${lamp.short}: not reached`}
+                >
+                  <span className={`lamp-dot ${status}`} />
+                  <span>{lamp.short}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeStage && (
+            <div className="lamp-readout">
+              <span>
+                <strong style={{ color: 'var(--ink)' }}>{activeStage.label}:</strong>{' '}
+                {activeStage.detail}
+              </span>
+              <span className="eyebrow" style={{ whiteSpace: 'nowrap' }}>
+                {activeStage.invariantRef}
+              </span>
+            </div>
+          )}
+
+          {showFullLog && (
+            <table className="pipe-table" style={{ marginTop: 12 }}>
+              <tbody>
+                {evaluation.stages.map((stage) => (
+                  <tr key={stage.id}>
+                    <td className={`pipe-state ${stage.status}`}>{stageLabel(stage.status)}</td>
+                    <td className="pipe-name">{stage.label}</td>
+                    <td className="pipe-detail">{stage.detail}</td>
+                    <td className="pipe-ref">{stage.invariantRef}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
         {/* Wire Containment Diff OR MCP JSON-RPC 2.0 Trace */}
         <section className="desk-section">
           <div className="section-bar">
@@ -471,6 +562,7 @@ export function ArenaTab({
               </button>
             )}
           </div>
+
           {diffMode === 'wire' && evaluation.strippedHeaders.length > 0 && (
             <div className="eyebrow" style={{ marginTop: -6, marginBottom: 10 }}>
               Stripped before injection: {evaluation.strippedHeaders.join(' · ')}
@@ -482,7 +574,7 @@ export function ArenaTab({
               <div className="wire-columns">
                 <div className="wire-col">
                   <div className="wire-col-head">
-                    <span>Upstream Wire (Synthetic Demo)</span>
+                    <span>Upstream Wire (Synthetic)</span>
                     <span>
                       {evaluation.rawUpstreamPreview
                         ? `HTTP ${evaluation.rawUpstreamPreview.status}`
@@ -564,27 +656,6 @@ export function ArenaTab({
               </div>
             </div>
           )}
-        </section>
-
-        {/* Compact Tabular Enforcement Log */}
-        <section className="desk-section">
-          <div className="section-bar">
-            <span className="eyebrow">Enforcement Log · {evaluation.reasonCode}</span>
-            <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>{evaluation.summary}</span>
-          </div>
-
-          <table className="pipe-table">
-            <tbody>
-              {evaluation.stages.map((stage) => (
-                <tr key={stage.id}>
-                  <td className={`pipe-state ${stage.status}`}>{stageLabel(stage.status)}</td>
-                  <td className="pipe-name">{stage.label}</td>
-                  <td className="pipe-detail">{stage.detail}</td>
-                  <td className="pipe-ref">{stage.invariantRef}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </section>
       </div>
     </div>

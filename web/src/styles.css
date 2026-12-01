@@ -1005,3 +1005,274 @@ body {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Tactile Physical Depth, Paper Grain & Rubber Stamp */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  z-index: 998;
+}
+
+.act {
+  box-shadow: 2px 2px 0 rgba(23, 22, 20, 0.14);
+}
+
+[data-theme='ink'] .act {
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+}
+
+.act:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 rgba(23, 22, 20, 0.14);
+}
+
+.desk-main {
+  box-shadow: inset 3px 0 0 rgba(23, 22, 20, 0.03);
+}
+
+.clearance-slip,
+.totp-instrument {
+  box-shadow: 3px 3px 0 rgba(23, 22, 20, 0.12);
+}
+
+/* Rotated Ink Rubber Stamp */
+.rubber-stamp {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border: 2px solid currentColor;
+  border-radius: 2px;
+  transform: rotate(-2.5deg);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.rubber-stamp.BLOCKED {
+  color: var(--vermilion);
+  background: var(--vermilion-tint);
+}
+
+.rubber-stamp.REDACTED {
+  color: var(--censor-fg);
+  background: var(--censor-bg);
+  border-color: var(--censor-bg);
+}
+
+.rubber-stamp.PENDING_APPROVAL {
+  color: var(--ochre);
+  background: var(--ochre-tint);
+}
+
+.rubber-stamp.ALLOWED {
+  color: var(--forest);
+  background: var(--forest-tint);
+}
+
+/* Live Airlock Schematic */
+.airlock-card {
+  border: 1px solid var(--rule-strong);
+  background: var(--paper);
+  box-shadow: 3px 3px 0 rgba(23, 22, 20, 0.12);
+  margin-bottom: 14px;
+}
+
+[data-theme='ink'] .airlock-card {
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.5);
+}
+
+.airlock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper-alt);
+}
+
+.airlock-caption {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.airlock-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.svg-k {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  fill: var(--ink-3);
+}
+
+.svg-k-inv {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  fill: #ffffff;
+}
+
+.svg-k-censor {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  fill: var(--censor-fg);
+}
+
+.svg-title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  fill: var(--ink);
+}
+
+.svg-sub {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  fill: var(--ink-2);
+}
+
+.svg-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 8 Hardware Indicator Lamps */
+.lamp-bar {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.lamp-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px;
+  border: none;
+  border-right: 1px solid var(--rule);
+  background: transparent;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  transition: background 0.1s ease;
+}
+
+.lamp-cell:last-child {
+  border-right: none;
+}
+
+.lamp-cell:hover,
+.lamp-cell.selected {
+  background: var(--paper-alt);
+}
+
+.lamp-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-well);
+}
+
+.lamp-dot.pass {
+  background: var(--forest);
+  border-color: var(--forest);
+}
+
+.lamp-dot.block {
+  background: var(--vermilion);
+  border-color: var(--vermilion);
+}
+
+.lamp-dot.pending {
+  background: var(--ochre);
+  border-color: var(--ochre);
+}
+
+.lamp-dot.scrubbed {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.lamp-readout {
+  padding: 9px 12px;
+  border: 1px solid var(--rule);
+  border-top: none;
+  background: var(--surface);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* Segmented Analog Risk Gauge (Scanner Tab) */
+.risk-gauge {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 3px;
+  margin-top: 8px;
+}
+
+.risk-seg {
+  height: 10px;
+  border: 1px solid var(--rule);
+  background: var(--paper-alt);
+}
+
+.risk-seg.lit-low {
+  background: var(--forest);
+  border-color: var(--forest);
+}
+
+.risk-seg.lit-mid {
+  background: var(--ochre);
+  border-color: var(--ochre);
+}
+
+.risk-seg.lit-high {
+  background: var(--vermilion);
+  border-color: var(--vermilion);
+}
+
+/* Bridge Topology SVG */
+.topo-wrap {
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  padding: 14px 24px;
+}
+
+@media (max-width: 960px) {
+  .lamp-bar {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .lamp-cell {
+    border-bottom: 1px solid var(--rule);
+  }
+}

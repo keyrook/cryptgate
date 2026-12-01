@@ -600,6 +600,7 @@ export function App(): React.ReactElement {
               onResetGrant={() => setGrantOverride({})}
               isGrantModified={isGrantModified}
               evaluation={evaluation}
+              killSwitch={gate.isKilled()}
               customUrl={customUrl}
               customMethod={customMethod}
               onChangeCustomUrl={setCustomUrl}

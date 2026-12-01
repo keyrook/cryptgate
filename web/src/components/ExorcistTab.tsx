@@ -136,12 +136,30 @@ export function ExorcistTab(): React.ReactElement {
         />
 
         <div className={`verdict-strip ${report.verdict === 'CLEAN' ? 'clean' : 'possessed'}`}>
-          <span>
-            {report.verdict === 'CLEAN'
-              ? 'CLEAN · 0 EXPOSED SECRETS'
-              : `EXPOSED · ${report.findings.length} CREDENTIAL(S) DETECTED`}
-          </span>
-          <span>RISK {report.riskScore}/100</span>
+          <div style={{ width: '100%' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>
+                {report.verdict === 'CLEAN'
+                  ? 'CLEAN · 0 EXPOSED SECRETS'
+                  : `EXPOSED · ${report.findings.length} CREDENTIAL(S) DETECTED`}
+              </span>
+              <span>RISK {report.riskScore}/100</span>
+            </div>
+            <div className="risk-gauge" aria-label={`Risk score ${report.riskScore} of 100`}>
+              {Array.from({ length: 20 }, (_, i) => {
+                const threshold = (i + 1) * 5;
+                const lit = report.riskScore >= threshold;
+                const cls = !lit
+                  ? ''
+                  : threshold <= 35
+                    ? 'lit-low'
+                    : threshold <= 70
+                      ? 'lit-mid'
+                      : 'lit-high';
+                return <span key={i} className={`risk-seg ${cls}`} />;
+              })}
+            </div>
+          </div>
         </div>
 
         {report.findings.map((finding) => (
