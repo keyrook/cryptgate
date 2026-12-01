@@ -1,0 +1,16 @@
+{
+  "version": "1",
+  "name": "Security Invariant Test Gate",
+  "description": "Run the CryptGate zero-secret security engine test suite whenever engine source files change.",
+  "enabled": true,
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "packages/engine/src/**/*.ts"
+    ]
+  },
+  "then": {
+    "type": "runCommand",
+    "command": "npm test"
+  }
+}

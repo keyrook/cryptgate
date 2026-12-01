@@ -1,0 +1,31 @@
+{
+  "name": "cryptgate",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CryptGate — Zero-Secret Security Gate, Kiro Crew App & Live Red-Team Arena powered by Passhold Agents",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "web",
+    "ui"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @cryptgate/web",
+    "build": "npm run build -w @cryptgate/engine && npm run build -w @cryptgate/web && npm run build -w @cryptgate/crew-ui",
+    "build:web": "npm run build -w @cryptgate/web",
+    "preview": "npm run preview -w @cryptgate/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "wire:kiro": "node scripts/wire-kiro-crew.mjs",
+    "scan:self": "node scripts/self-audit.mjs",
+    "demo:live": "npm run build -w @cryptgate/engine && node scripts/live-proxy-demo.mjs",
+    "mcp:demo": "npm run build -w @cryptgate/engine && node scripts/cryptgate-mcp.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}
