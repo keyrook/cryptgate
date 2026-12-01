@@ -5,6 +5,9 @@
   "type": "module",
   "description": "CryptGate — Zero-Secret Security Gate, Kiro Crew App & Live Red-Team Arena powered by Passhold Agents",
   "license": "MIT",
+  "bin": {
+    "cryptgate": "./bin/cryptgate.mjs"
+  },
   "workspaces": [
     "packages/*",
     "web",

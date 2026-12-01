@@ -1,8 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  auditRepoFiles,
   generateKiroBundle,
+  parseGithubRepoInput,
   sanitizeEnvText,
   scanTextForSecrets,
+  selectAuditCandidatePaths,
+  type RepoAuditReport,
 } from '@cryptgate/engine';
 
 function buildSyntheticHauntedEnv(): string {
@@ -32,7 +36,72 @@ export function ExorcistTab(): React.ReactElement {
   const [copied, setCopied] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
+  const [repoInput, setRepoInput] = useState('keyrook/passhold');
+  const [auditingRepo, setAuditingRepo] = useState(false);
+  const [repoError, setRepoError] = useState<string | null>(null);
+  const [repoReport, setRepoReport] = useState<RepoAuditReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAuditGithubRepo = async () => {
+    const parsed = parseGithubRepoInput(repoInput);
+    if (!parsed) {
+      setRepoError('Enter a valid public GitHub repo like owner/repo or https://github.com/owner/repo');
+      return;
+    }
+    setAuditingRepo(true);
+    setRepoError(null);
+    setRepoReport(null);
+
+    try {
+      const metaRes = await fetch(`https://api.github.com/repos/${parsed.slug}`);
+      if (!metaRes.ok) {
+        throw new Error(`GitHub API returned HTTP ${metaRes.status} for ${parsed.slug}`);
+      }
+      const meta = (await metaRes.json()) as { default_branch?: string };
+      const branch = meta.default_branch || 'main';
+
+      const treeRes = await fetch(
+        `https://api.github.com/repos/${parsed.slug}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+      );
+      if (!treeRes.ok) {
+        throw new Error(`Could not list repository tree (HTTP ${treeRes.status})`);
+      }
+      const treeData = (await treeRes.json()) as {
+        tree?: Array<{ path?: string; type?: string }>;
+      };
+      const allBlobPaths = (treeData.tree ?? [])
+        .filter((item) => item.type === 'blob' && typeof item.path === 'string')
+        .map((item) => item.path!);
+
+      const candidates = selectAuditCandidatePaths(allBlobPaths, 10);
+      const fetchedFiles: Array<{ path: string; content: string }> = [];
+
+      for (const relPath of candidates) {
+        try {
+          const rawRes = await fetch(
+            `https://raw.githubusercontent.com/${parsed.slug}/${encodeURIComponent(branch)}/${relPath}`,
+          );
+          if (rawRes.ok) {
+            fetchedFiles.push({ path: relPath, content: await rawRes.text() });
+          }
+        } catch {
+          // Skip individual raw fetch errors
+        }
+      }
+
+      const reportOut = auditRepoFiles(parsed.slug, branch, fetchedFiles);
+      setRepoReport(reportOut);
+      setMachineName(`${parsed.repo}-crew`);
+      if (reportOut.combinedSnippet.trim()) {
+        setRawText(reportOut.combinedSnippet);
+        setLoadedFileName(`github:${parsed.slug}`);
+      }
+    } catch (err) {
+      setRepoError(err instanceof Error ? err.message : 'GitHub audit failed');
+    } finally {
+      setAuditingRepo(false);
+    }
+  };
 
   const report = useMemo(() => scanTextForSecrets(rawText), [rawText]);
   const sanitized = useMemo(() => sanitizeEnvText(rawText, vaultName), [rawText, vaultName]);
@@ -128,7 +197,77 @@ export function ExorcistTab(): React.ReactElement {
   };
 
   return (
-    <div className="two-pane">
+    <div>
+      {/* Live Public GitHub Repository Security Auditor Bar */}
+      <section className="desk-section" style={{ background: 'var(--paper)', borderBottom: '1px solid var(--rule)' }}>
+        <div className="section-bar" style={{ marginBottom: 8 }}>
+          <span className="eyebrow">Live Public GitHub Repo Auditor (Client-Side via api.github.com)</span>
+          {repoReport && (
+            <span className={`stamp ${repoReport.grade === 'A' || repoReport.grade === 'B' ? 'ALLOWED' : 'BLOCKED'}`}>
+              GRADE {repoReport.grade} · {repoReport.score}/100 · {repoReport.filesChecked.length} CONFIG(S)
+            </span>
+          )}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
+          <input
+            className="text-input"
+            aria-label="Public GitHub repository slug or URL"
+            value={repoInput}
+            onChange={(e) => setRepoInput(e.target.value)}
+            placeholder="owner/repo or https://github.com/owner/repo"
+          />
+          <button
+            type="button"
+            className="act act-solid"
+            disabled={auditingRepo}
+            onClick={() => void handleAuditGithubRepo()}
+          >
+            {auditingRepo ? 'Auditing…' : 'Audit GitHub Repo'}
+          </button>
+        </div>
+
+        {repoError && (
+          <div className="verdict-strip possessed" style={{ marginTop: 10, marginBottom: 0 }}>
+            <span>AUDIT ERROR</span>
+            <span style={{ fontWeight: 400 }}>{repoError}</span>
+          </div>
+        )}
+
+        {repoReport && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+              border: '1px solid var(--rule)',
+              background: 'var(--surface)',
+              marginTop: 10,
+            }}
+          >
+            {repoReport.hygiene.map((h) => (
+              <div key={h.id} className="spec-cell">
+                <span
+                  className="spec-k"
+                  style={{
+                    color:
+                      h.status === 'pass'
+                        ? 'var(--forest)'
+                        : h.status === 'fail'
+                          ? 'var(--vermilion)'
+                          : 'var(--ochre)',
+                  }}
+                >
+                  {h.status.toUpperCase()} · {h.label}
+                </span>
+                <span className="spec-v" style={{ whiteSpace: 'normal', fontSize: 11 }}>
+                  {h.detail}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <div className="two-pane">
       {/* Left: Offline Secret Scanner + Local File Dropzone */}
       <section
         className="pane"
@@ -362,6 +501,7 @@ export function ExorcistTab(): React.ReactElement {
           </pre>
         </div>
       </section>
+      </div>
     </div>
   );
 }

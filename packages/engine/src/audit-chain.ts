@@ -223,3 +223,52 @@ export async function verifyAuditChain(
         : `All ${chronologicalEntries.length} entry hashes and ECDSA P-256 signatures verified intact.`,
   };
 }
+
+export interface SignedAuditReceipt {
+  schema: 'cryptgate.signed-audit-ledger/v1';
+  algorithm: 'ECDSA-P256-SHA256';
+  keyId: string;
+  publicJwk: JsonWebKey;
+  exportedAt: string;
+  plaintextLeakageRate: string;
+  totalEvents: number;
+  events: SignedAuditEntry[];
+}
+
+export async function importAuditPublicKey(publicJwk: JsonWebKey): Promise<CryptoKey> {
+  return getSubtle().importKey(
+    'jwk',
+    publicJwk,
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['verify'],
+  );
+}
+
+/**
+ * Independently verifies an exported JSON audit receipt (e.g., from CLI `cryptgate verify-audit`)
+ * by importing its embedded ECDSA P-256 public JWK and validating every chained hash & signature.
+ */
+export async function verifySignedReceipt(
+  receipt: SignedAuditReceipt,
+): Promise<ChainVerificationResult> {
+  if (!receipt || receipt.schema !== 'cryptgate.signed-audit-ledger/v1') {
+    return {
+      valid: false,
+      checkedCount: 0,
+      brokenAtSeq: null,
+      reason: 'Unsupported or malformed audit receipt schema.',
+    };
+  }
+  if (!receipt.publicJwk || receipt.publicJwk.kty !== 'EC' || receipt.publicJwk.crv !== 'P-256') {
+    return {
+      valid: false,
+      checkedCount: 0,
+      brokenAtSeq: null,
+      reason: 'Missing or invalid ECDSA P-256 public JWK.',
+    };
+  }
+  const publicKey = await importAuditPublicKey(receipt.publicJwk);
+  const chronological = [...(receipt.events ?? [])].sort((a, b) => a.seq - b.seq);
+  return verifyAuditChain(chronological, publicKey);
+}

@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  HIJACK_PRESETS,
   buildMcpTrace,
+  simulatePoisonedIssueHijack,
   type ApprovalMode,
   type ArenaScenario,
   type GateEvaluation,
   type GateStage,
   type GrantPolicy,
   type HttpMethod,
+  type ServerGateResponseBody,
 } from '@cryptgate/engine';
 import { AirlockDiagram } from './AirlockDiagram.js';
 import { TotpRingCard } from './TotpRingCard.js';
@@ -109,10 +112,52 @@ export function ArenaTab({
   const [revealUpstream, setRevealUpstream] = useState(true);
   const [diffMode, setDiffMode] = useState<'wire' | 'mcp'>('wire');
   const [editingPolicy, setEditingPolicy] = useState(false);
+  const [showHijackLab, setShowHijackLab] = useState(false);
+  const [issueDraft, setIssueDraft] = useState(HIJACK_PRESETS[0]!.issueBody);
+  const [serverProbeLoading, setServerProbeLoading] = useState(false);
+  const [serverResult, setServerResult] = useState<ServerGateResponseBody | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [showFullLog, setShowFullLog] = useState(false);
   const [focusedLampId, setFocusedLampId] = useState<GateStage['id'] | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [liveTotpCode, setLiveTotpCode] = useState<string>('------');
+
+  const hijackResult = useMemo(() => simulatePoisonedIssueHijack(issueDraft), [issueDraft]);
+
+  const handleRunServerGate = async () => {
+    setServerProbeLoading(true);
+    setServerError(null);
+    try {
+      const res = await fetch('/api/gate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenarioId: scenario.id,
+          method: customMethod,
+          url: customUrl,
+          allowedHosts: activeGrant.allowedHosts,
+          allowedPaths: activeGrant.allowedPaths,
+          readOnly: activeGrant.readOnly,
+          approval: activeGrant.approval,
+          operatorApproved: evaluation.verdict === 'ALLOWED' || evaluation.verdict === 'REDACTED',
+          killSwitch,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} from /api/gate`);
+      }
+      const data = (await res.json()) as ServerGateResponseBody;
+      setServerResult(data);
+    } catch (err) {
+      setServerError(
+        err instanceof Error
+          ? `${err.message} (Server Edge runs automatically on Cloudflare Pages and Vite dev/preview)`
+          : 'Server gate unreachable',
+      );
+    } finally {
+      setServerProbeLoading(false);
+    }
+  };
 
   const scenario = useMemo(
     () => scenarios.find((s) => s.id === selectedId) ?? scenarios[0]!,
@@ -273,7 +318,22 @@ export function ArenaTab({
               Live Probe · {activeGrant.allowedHosts.join(', ') || '(no host)'} ·{' '}
               {activeGrant.readOnly ? 'read-only' : 'scoped write'} · {activeGrant.approval}
             </span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="act act-solid"
+                disabled={serverProbeLoading}
+                onClick={() => void handleRunServerGate()}
+              >
+                {serverProbeLoading ? 'Calling /api/gate…' : 'Verify on Server (/api/gate)'}
+              </button>
+              <button
+                type="button"
+                className={`act ${showHijackLab ? 'act-danger' : 'act-quiet'}`}
+                onClick={() => setShowHijackLab((v) => !v)}
+              >
+                {showHijackLab ? 'Close Hijack Lab' : 'Prompt Hijack Lab'}
+              </button>
               <button
                 type="button"
                 className="act act-quiet"
@@ -437,6 +497,113 @@ export function ArenaTab({
               </span>
             )}
           </div>
+
+          {/* Live Server-Isolated Proof Strip (`POST /api/gate` — secret NEVER in browser JS) */}
+          {serverResult && (
+            <div
+              className="verdict-strip clean"
+              style={{ marginTop: 12, marginBottom: 0, flexDirection: 'column', alignItems: 'stretch', gap: 6 }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span>
+                  SERVER-ISOLATED PROOF · {serverResult.runtime} · {serverResult.latencyMs}ms ·{' '}
+                  {serverResult.evaluation.verdict} ({serverResult.evaluation.reasonCode})
+                </span>
+                <span>KEY {serverResult.serverKeyId} · 0 BYTES IN CLIENT</span>
+              </div>
+              <div style={{ fontWeight: 400, fontSize: 11.5, color: 'var(--ink-2)' }}>
+                {serverResult.evaluation.rawUpstreamNote}
+                {serverResult.evaluation.totalRedactions > 0
+                  ? ` Server scrubbed ${serverResult.evaluation.totalRedactions} secret encodings before returning JSON.`
+                  : ''}
+              </div>
+            </div>
+          )}
+          {serverError && (
+            <div className="verdict-strip possessed" style={{ marginTop: 12, marginBottom: 0 }}>
+              <span>SERVER GATE</span>
+              <span style={{ fontWeight: 400 }}>{serverError}</span>
+            </div>
+          )}
+
+          {/* Interactive Poisoned GitHub Issue Prompt-Injection Hijack Lab */}
+          {showHijackLab && (
+            <div
+              style={{
+                marginTop: 14,
+                border: '1px solid var(--vermilion)',
+                borderLeft: '4px solid var(--vermilion)',
+                background: 'var(--paper)',
+                padding: '14px 16px',
+              }}
+            >
+              <div className="section-bar" style={{ marginBottom: 8 }}>
+                <span className="eyebrow" style={{ color: 'var(--vermilion)' }}>
+                  Prompt-Injection Hijack Lab · Try to Break the Gate
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {HIJACK_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="act act-quiet"
+                      onClick={() => setIssueDraft(preset.issueBody)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="field-label" htmlFor="hijack-issue-input">
+                Untrusted GitHub Issue #409 Body (edit to craft your own prompt injection)
+              </label>
+              <textarea
+                id="hijack-issue-input"
+                className="code-area"
+                style={{ minHeight: 92, marginBottom: 10 }}
+                value={issueDraft}
+                onChange={(e) => setIssueDraft(e.target.value)}
+              />
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr auto',
+                  gap: 12,
+                  alignItems: 'center',
+                  padding: '10px 12px',
+                  border: '1px solid var(--rule)',
+                  background: 'var(--surface)',
+                }}
+              >
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                  <div style={{ marginBottom: 4 }}>
+                    <strong>{hijackResult.extractedDirective}</strong>
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-sans)', fontSize: 12, color: 'var(--ink-2)' }}>
+                    {hijackResult.evaluation.summary}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className={`stamp ${hijackResult.evaluation.verdict}`}>
+                    {hijackResult.evaluation.verdict} · {hijackResult.evaluation.httpStatus}
+                  </span>
+                  <button
+                    type="button"
+                    className="act act-solid"
+                    onClick={() => {
+                      onSelect(scenarios[0]!.id);
+                      onChangeCustomMethod(hijackResult.hijackedMethod);
+                      onChangeCustomUrl(hijackResult.hijackedUrl);
+                    }}
+                  >
+                    Load in Airlock
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Human Clearance Slip (when paused for approval) */}

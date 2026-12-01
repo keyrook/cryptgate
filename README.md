@@ -23,6 +23,8 @@ Give agents scoped API and 2FA access without handing them plaintext keys.
   - Offline `.env`/log scanner that exports a `.sh` setup script for Kiro MCP and Passhold grants
   - Loopback-only (`127.0.0.1`) MCP and proxy tester
 - **`app.json`, `agents/`, `skills/`, `crons/`, `ui/`** — Kiro Crew app package (`secret-exorcist` and `gatekeeper-ops` agents, `zero-secret-ritual` skill, nightly audit cron, and `/apps/cryptgate` UI bundle).
+- **`functions/api/gate.ts`** — Cloudflare Pages Function (`POST /api/gate`) running the zero-secret gate server-side with a server-only credential that never enters browser JS bundles, returning ECDSA P-256 signed receipts (`X-CryptGate-Server-Isolated: true`).
+- **`bin/cryptgate.mjs`** — Unified CLI (`cryptgate verify-audit <receipt.json>`, `cryptgate scan`, `cryptgate mcp`, `cryptgate proxy`, `cryptgate wire`).
 - **`scripts/cryptgate-mcp.mjs` & `scripts/live-proxy-demo.mjs`** — Local stdio MCP demo server (`npm run mcp:demo`) and real `127.0.0.1` TCP proxy + hostile echo/302 test rig (`npm run demo:live`).
 
 ## Test cases in the browser workbench
