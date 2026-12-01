@@ -1,9 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type {
   GateUpstreamKind,
+  GateVerdict,
   HttpMethod,
   PublicLiveGateSnapshot,
 } from '@cryptgate/engine';
+
+export interface LiveGateTelemetry {
+  verdict: GateVerdict;
+  blocked: number;
+  redacted: number;
+  approvals: number;
+  revoked: boolean;
+}
+
+interface LiveGateTabProps {
+  onTelemetryChange?: (telemetry: LiveGateTelemetry | null) => void;
+}
 
 interface LiveCallOutput {
   method: HttpMethod;
@@ -36,7 +49,7 @@ function formatRemaining(expiresAt: number, nowMs: number): string {
   return `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 }
 
-export function LiveGateTab(): React.ReactElement {
+export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.ReactElement {
   // Mint form state
   const [label, setLabel] = useState('Scoped Customer Echo Gate');
   const [upstreamKind, setUpstreamKind] = useState<GateUpstreamKind>('builtin-echo');
@@ -55,7 +68,37 @@ export function LiveGateTab(): React.ReactElement {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [inFlightLabel, setInFlightLabel] = useState<string | null>(null);
   const [lastCall, setLastCall] = useState<LiveCallOutput | null>(null);
+  const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp'>('curl');
+  const [approvalsCount, setApprovalsCount] = useState(0);
   const [copiedCurl, setCopiedCurl] = useState(false);
+
+  // Push real Live Gate telemetry straight up to the top Seismograph & KPI bar
+  useEffect(() => {
+    if (!onTelemetryChange) return;
+    if (!activeGate) {
+      onTelemetryChange(null);
+      return;
+    }
+    let blocked = 0;
+    let redacted = 0;
+    for (const evt of activeGate.events) {
+      if (evt.verdict === 'BLOCKED') blocked += 1;
+      redacted += evt.totalRedactions;
+    }
+    const latestVerdict: GateVerdict = activeGate.revoked
+      ? 'BLOCKED'
+      : activeGate.pendingApprovals.length > 0
+        ? 'PENDING_APPROVAL'
+        : activeGate.events[0]?.verdict ?? 'ALLOWED';
+
+    onTelemetryChange({
+      verdict: latestVerdict,
+      blocked,
+      redacted,
+      approvals: approvalsCount,
+      revoked: activeGate.revoked,
+    });
+  }, [activeGate, approvalsCount, onTelemetryChange]);
 
   const originBase =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4173';
@@ -186,6 +229,7 @@ export function LiveGateTab(): React.ReactElement {
 
   const handleDecideApproval = async (ticketId: string, decision: 'approve' | 'deny') => {
     if (!activeGate) return;
+    if (decision === 'approve') setApprovalsCount((n) => n + 1);
     const res = await fetch(`/api/gates/${activeGate.id}/approvals/${ticketId}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -194,6 +238,64 @@ export function LiveGateTab(): React.ReactElement {
     if (res.ok) {
       const data = (await res.json()) as { gate?: PublicLiveGateSnapshot };
       if (data.gate) setActiveGate(data.gate);
+    }
+  };
+
+  const fireRealMcpCall = async (samplePath: string) => {
+    if (!activeGate) return;
+    setInFlightLabel(
+      activeGate.requireApproval
+        ? `MCP tools/call paused awaiting operator clearance (${samplePath})…`
+        : 'Sending MCP tools/call…',
+    );
+    const t0 = performance.now();
+    try {
+      const res = await fetch(`/g/${activeGate.id}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: `mcp_${Date.now()}`,
+          method: 'tools/call',
+          params: {
+            name: 'http_request',
+            arguments: {
+              method: 'GET',
+              path: samplePath,
+              reason: 'Kiro Crew MCP tools/call test',
+            },
+          },
+        }),
+      });
+      const body = await res.text();
+      setLastCall({
+        method: 'POST',
+        path: `/mcp → GET ${samplePath}`,
+        status: res.status,
+        verdict: res.headers.get('X-CryptGate-Verdict') || (res.ok ? 'ALLOWED' : 'BLOCKED'),
+        redactions: res.headers.get('X-CryptGate-Redactions') || '0',
+        quota: res.headers.get('X-CryptGate-Quota') || `${activeGate.callsUsed}/${activeGate.maxCalls}`,
+        body,
+        latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+      });
+      const snapRes = await fetch(`/api/gates/${activeGate.id}`, { cache: 'no-store' });
+      if (snapRes.ok) setActiveGate((await snapRes.json()) as PublicLiveGateSnapshot);
+    } catch (err) {
+      setLastCall({
+        method: 'POST',
+        path: '/mcp',
+        status: 0,
+        verdict: 'BLOCKED',
+        redactions: '0',
+        quota: `${activeGate.callsUsed}/${activeGate.maxCalls}`,
+        body: err instanceof Error ? err.message : 'Network error',
+        latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+      });
+    } finally {
+      setInFlightLabel(null);
     }
   };
 
@@ -254,14 +356,31 @@ export function LiveGateTab(): React.ReactElement {
   }%252e%252e/payouts`;
 
   const proxyUrl = activeGate ? `${originBase}/g/${activeGate.id}${sampleAllowedPath}` : '';
+  const mcpUrl = activeGate ? `${originBase}/g/${activeGate.id}/mcp` : '';
   const curlCommand = activeGate
     ? `curl -i "${proxyUrl}" -H "X-CryptGate-Reason: triage ticket #409"`
     : '';
+  const kiroMcpSnippet = activeGate
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            [`cryptgate-${activeGate.id.slice(-4)}`]: {
+              type: 'http',
+              url: mcpUrl,
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : '';
+
+  const activeSnippet = snippetTab === 'curl' ? curlCommand : kiroMcpSnippet;
 
   const handleCopyCurl = async () => {
-    if (!curlCommand) return;
+    if (!activeSnippet) return;
     try {
-      await navigator.clipboard.writeText(curlCommand);
+      await navigator.clipboard.writeText(activeSnippet);
       setCopiedCurl(true);
       window.setTimeout(() => setCopiedCurl(false), 1500);
     } catch {
@@ -565,27 +684,49 @@ export function LiveGateTab(): React.ReactElement {
                   <span className="spec-k">Protection</span>
                   <span className="spec-v">
                     {activeGate.readOnly ? 'read-only' : 'write'} ·{' '}
-                    {activeGate.requireApproval ? 'live approval' : 'auto'}
+                    {activeGate.requireApproval ? 'approval' : 'auto'}
                   </span>
                 </div>
               </div>
 
-              {/* Copyable Real Proxy URL + curl command */}
+              {/* Copyable Real Proxy URL (`curl`) OR Disposable Streamable HTTP MCP (`mcp.json`) */}
               <div className="code-box" style={{ marginBottom: 14 }}>
-                <div className="code-box-head">
-                  <span>Real Proxy Endpoint (works with curl, Kiro Crew, OpenAI/Stripe SDK baseURL)</span>
-                  <button type="button" className="act act-quiet" style={{ height: 24 }} onClick={() => void handleCopyCurl()}>
-                    {copiedCurl ? 'Copied curl' : 'Copy curl'}
+                <div className="code-box-head" style={{ alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 12 }}>
+                    <button
+                      type="button"
+                      className={`subnav-btn ${snippetTab === 'curl' ? 'active' : ''}`}
+                      style={{ padding: '2px 0' }}
+                      onClick={() => setSnippetTab('curl')}
+                    >
+                      REST / curl (/g/{activeGate.id}/*)
+                    </button>
+                    <button
+                      type="button"
+                      className={`subnav-btn ${snippetTab === 'mcp' ? 'active' : ''}`}
+                      style={{ padding: '2px 0' }}
+                      onClick={() => setSnippetTab('mcp')}
+                    >
+                      Kiro MCP JSON (/g/{activeGate.id}/mcp)
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="act act-quiet"
+                    style={{ height: 24 }}
+                    onClick={() => void handleCopyCurl()}
+                  >
+                    {copiedCurl ? 'Copied' : snippetTab === 'curl' ? 'Copy curl' : 'Copy mcp.json'}
                   </button>
                 </div>
                 <pre className="wire-pre" style={{ padding: '10px 12px' }}>
-                  {curlCommand}
+                  {activeSnippet}
                 </pre>
               </div>
 
-              {/* 1-Click Real HTTP Probes directly against /g/:id/* */}
+              {/* 1-Click Real HTTP & MCP Probes directly against /g/:id/* */}
               <div className="section-bar" style={{ marginBottom: 8 }}>
-                <span className="eyebrow">Fire Real HTTP Calls Through /g/{activeGate.id}</span>
+                <span className="eyebrow">Fire Real HTTP / MCP Calls Through /g/{activeGate.id}</span>
                 {inFlightLabel && (
                   <span className="eyebrow" style={{ color: 'var(--ochre)' }}>
                     {inFlightLabel}
@@ -599,6 +740,13 @@ export function LiveGateTab(): React.ReactElement {
                   onClick={() => void fireRealCall('GET', sampleAllowedPath, 'Allowed GET')}
                 >
                   GET {sampleAllowedPath}
+                </button>
+                <button
+                  type="button"
+                  className="act"
+                  onClick={() => void fireRealMcpCall(sampleAllowedPath)}
+                >
+                  MCP tools/call
                 </button>
                 <button
                   type="button"

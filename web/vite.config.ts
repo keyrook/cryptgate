@@ -117,7 +117,23 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
       return;
     }
 
-    // 3. REAL LIVE ZERO-SECRET PROXY ENDPOINT (`/g/:gateId/...`)
+    // 3a. REAL LIVE DISPOSABLE MCP ENDPOINT (`/g/:gateId/mcp`)
+    const mcpMatch = rawUrl.match(/^\/g\/([^/?]+)\/mcp$/);
+    if (mcpMatch && method === 'POST') {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (typeof v === 'string') headers[k] = v;
+        else if (Array.isArray(v)) headers[k] = v.join(', ');
+      }
+      const rawBody = await readBody(req);
+      const result = await sharedLiveGates.handleMcpCall(mcpMatch[1]!, rawBody, headers);
+      res.statusCode = result.status;
+      for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+      res.end(result.body);
+      return;
+    }
+
+    // 3b. REAL LIVE ZERO-SECRET PROXY ENDPOINT (`/g/:gateId/...`)
     const proxyMatch = rawUrl.match(/^\/g\/([^/?]+)(\/.*)?$/);
     if (proxyMatch) {
       const gateId = proxyMatch[1]!;

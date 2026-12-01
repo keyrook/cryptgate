@@ -19,7 +19,7 @@ import { ArenaTab } from './components/ArenaTab.js';
 import { AuditLedger } from './components/AuditLedger.js';
 import { CrewBridgeTab } from './components/CrewBridgeTab.js';
 import { ExorcistTab } from './components/ExorcistTab.js';
-import { LiveGateTab } from './components/LiveGateTab.js';
+import { LiveGateTab, type LiveGateTelemetry } from './components/LiveGateTab.js';
 import { OscilloscopeCanvas } from './components/OscilloscopeCanvas.js';
 import { playCryptCue, type SoundCue } from './sound.js';
 
@@ -116,6 +116,7 @@ export function App(): React.ReactElement {
     {},
   );
   const [sealsStamped, setSealsStamped] = useState(0);
+  const [liveTelemetry, setLiveTelemetry] = useState<LiveGateTelemetry | null>(null);
 
   // WebCrypto ECDSA P-256 tamper-evident audit chain state
   const [auditEntries, setAuditEntries] = useState<SignedAuditEntry[]>([]);
@@ -566,12 +567,18 @@ export function App(): React.ReactElement {
         </div>
       </header>
 
-      {/* Seismograph Trace + Inline Tabular Metrics */}
+      {/* Seismograph Trace + Inline Tabular Metrics (live-synced to active tab!) */}
       <section className="signal-strip">
         <OscilloscopeCanvas
-          verdict={evaluation.verdict}
-          killSwitch={gate.isKilled()}
-          redactionCount={evaluation.totalRedactions}
+          verdict={activeTab === 'live' && liveTelemetry ? liveTelemetry.verdict : evaluation.verdict}
+          killSwitch={
+            activeTab === 'live' && liveTelemetry ? liveTelemetry.revoked : gate.isKilled()
+          }
+          redactionCount={
+            activeTab === 'live' && liveTelemetry
+              ? liveTelemetry.redacted
+              : evaluation.totalRedactions
+          }
           theme={theme}
         />
 
@@ -583,25 +590,37 @@ export function App(): React.ReactElement {
           <div className="metric-cell">
             <span className="metric-label">Blocked</span>
             <span className="metric-val t-block">
-              {String(liveKpis.threatsBlocked).padStart(2, '0')}
+              {String(
+                activeTab === 'live' && liveTelemetry
+                  ? liveTelemetry.blocked
+                  : liveKpis.threatsBlocked,
+              ).padStart(2, '0')}
             </span>
           </div>
           <div className="metric-cell">
             <span className="metric-label">Redacted</span>
             <span className="metric-val t-ink">
-              {String(liveKpis.encodingsExorcised).padStart(2, '0')}
+              {String(
+                activeTab === 'live' && liveTelemetry
+                  ? liveTelemetry.redacted
+                  : liveKpis.encodingsExorcised,
+              ).padStart(2, '0')}
             </span>
           </div>
           <div className="metric-cell">
             <span className="metric-label">Approvals</span>
-            <span className="metric-val t-warn">{String(sealsStamped).padStart(2, '0')}</span>
+            <span className="metric-val t-warn">
+              {String(
+                activeTab === 'live' && liveTelemetry ? liveTelemetry.approvals : sealsStamped,
+              ).padStart(2, '0')}
+            </span>
           </div>
         </div>
       </section>
 
       {/* Active Workspace */}
       <main>
-        {activeTab === 'live' && <LiveGateTab />}
+        {activeTab === 'live' && <LiveGateTab onTelemetryChange={setLiveTelemetry} />}
         {activeTab === 'arena' && (
           <>
             <ArenaTab

@@ -1,36 +1,35 @@
 # CryptGate
 
-Disposable scoped API gates for AI agents, Kiro Crew app, and zero-secret containment workbench.
+Disposable scoped API gates and Streamable HTTP MCP endpoints for AI agents, packaged as a Kiro Crew app and zero-secret containment workbench.
 
-Mint a temporary, path-locked proxy URL (`/g/<id>/...`) for an API key—give an agent or contractor 15 minutes and 10 read-only calls without handing them the raw key, pause live HTTP calls for human approval, and revoke access in one click.
+Mint a temporary, path-locked proxy URL (`/g/<id>/...`) and matching Streamable HTTP MCP endpoint (`/g/<id>/mcp`) for an API key—give an agent, contractor, or Kiro Crew worker 15 minutes and 10 read-only calls without handing over the raw secret, pause real incoming HTTP/MCP requests for live human approval, and revoke access in one click.
 
 ## What is in this repo
 
-- **`Live Disposable API Gate` (`POST /api/gates`, `ALL /g/:id/*`)** — Real working zero-secret HTTP proxy running on both the local Node/Vite server and Cloudflare Pages Functions (`functions/api/gates/`, `functions/g/`):
-  - Issues path-locked, read-only, quota-capped, TTL-expiring proxy endpoints usable with `curl`, Kiro Crew, or SDK `baseURL` overrides
-  - SSRF protection blocking private RFC1918, loopback, and cloud metadata IPs for external HTTPS upstreams
-  - **Live blocking operator approval:** pauses real incoming HTTP calls on the server until you click Approve or Deny in the console
-  - Strips hostile client headers, blocks `3xx` redirects, scrubs 7 secret encodings from responses, and revokes instantly (`410 GATE_REVOKED`)
-- **`packages/engine` (`@cryptgate/engine`)** — Pure TypeScript security kernel with zero runtime dependencies (runs in Node 22 and modern browsers):
+- **`Live Disposable API Gate & MCP Server` (`POST /api/gates`, `POST /g/:id/mcp`, `ALL /g/:id/*`)** — Runs on Cloudflare Workers with a strongly-consistent Durable Object (`worker/src/index.ts` + `wrangler.jsonc`), the local Vite dev/preview server, or self-hosted via `cryptgate serve`:
+  - Issues path-locked, read-only, quota-capped, TTL-expiring HTTP proxy URLs (`/g/:id/*`) and live Streamable HTTP MCP (`2025-03-26`) servers (`/g/:id/mcp`) usable from `curl`, SDK `baseURL` overrides, or `.kiro/settings/mcp.json`
+  - SSRF guard blocking RFC1918 private networks, loopback hosts, and cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`)
+  - **Live blocking operator approval:** holds real incoming HTTP and MCP `tools/call` requests open on the server until an operator clicks Approve or Deny
+  - Strips hostile client headers (`Authorization`, `Accept-Encoding`, internal headers), blocks `3xx` redirects, scrubs 7 secret encodings from upstream responses, and revokes instantly (`410 GATE_REVOKED`)
+- **`packages/engine` (`@cryptgate/engine`)** — Pure TypeScript security kernel with zero runtime dependencies (runs in Cloudflare Workers, Node 22, and browsers):
   - HTTPS and host allowlist enforcement (blocks suffix spoofing and non-loopback bridges)
   - Iterative percent-decoding and POSIX path canonicalization (catches `..`, `%2e%2e`, `%252e%252e`, null bytes, and backslashes)
-  - Hostile client header stripping (`Authorization`, `Proxy-Authorization`, `Accept-Encoding`, internal headers)
-  - Hard stop on `301/302/303/307/308` redirects
+  - Hostile client header stripping and hard stop on `301/302/303/307/308` redirects
   - Multi-encoding response redaction (raw, Base64, Base64URL, lower/upper hex, URL-encoded, HTTP Basic)
   - Interactive operator approval gate (`per-use`, 15m `session`, `deny`, and `stop-all` kill-switch)
   - WebCrypto RFC 6238 TOTP (ephemeral 6-digit codes without exposing Base32 seeds)
-  - WebCrypto ECDSA P-256 hash-chained audit ledger (`prevHash` + SHA-256 + signature verification)
-  - Local secret scanner (provider regexes + Shannon entropy) and Kiro / Passhold config generator
-- **`web` (`@cryptgate/web`)** — Static browser workbench (`Paper` and `Ink` themes):
-  - Six live adversarial cases with editable URL, HTTP method, grant policy, and shareable `?case=` links
-  - Side-by-side wire diff with blackout redaction bars and toggleable MCP JSON-RPC 2.0 frame trace
-  - Signed ECDSA P-256 audit ledger with live `Verify ECDSA Chain` and `Simulate Tamper`
-  - Offline `.env`/log scanner that exports a `.sh` setup script for Kiro MCP and Passhold grants
-  - Loopback-only (`127.0.0.1`) MCP and proxy tester
+  - WebCrypto ECDSA P-256 hash-chained audit ledger (`prevHash` + SHA-256 + `verifySignedReceipt()`)
+  - Offline `.env`/log secret scanner (`sanitizeEnvText()`) and live public GitHub repo auditor (`api.github.com`)
+  - Interactive prompt-injection hijack lab (`hijack-lab.ts`) and Kiro/Passhold config forge
+- **`web` (`@cryptgate/web`)** — Browser console (`Paper` and `Ink` archival themes):
+  - `01 Live Gate`: mint disposable HTTP + MCP gates, copy `curl` or Kiro MCP JSON snippets, approve/deny paused calls live, inspect scrubbed wire output, and fire real traversal/mutation/revoke tests
+  - `02 Arena`: 7 adversarial cases (`ATK-01`–`ATK-07`), interactive SVG airlock schematic, Prompt Hijack Lab, live RFC 6238 countdown, ECDSA audit chain verification/tamper check, and server-isolated `POST /api/gate` verification
+  - `03 Scanner`: live public GitHub repository secret auditor + offline `.env` dropzone with sanitized `.env` and `.sh` setup export
+  - `04 Crew & Bridge`: Kiro Crew package inspector and loopback (`127.0.0.1`) MCP/proxy bridge tester
+- **`worker/src/index.ts` & `wrangler.jsonc`** — Cloudflare Worker + SQLite-backed `GateCoordinator` Durable Object serving `/api/gates/*`, `/g/:id/mcp`, `/g/:id/*`, stateless `/api/gate` signed receipts, and `web/dist` static assets.
 - **`app.json`, `agents/`, `skills/`, `crons/`, `ui/`** — Kiro Crew app package (`secret-exorcist` and `gatekeeper-ops` agents, `zero-secret-ritual` skill, nightly audit cron, and `/apps/cryptgate` UI bundle).
-- **`functions/api/gate.ts`** — Cloudflare Pages Function (`POST /api/gate`) running the zero-secret gate server-side with a server-only credential that never enters browser JS bundles, returning ECDSA P-256 signed receipts (`X-CryptGate-Server-Isolated: true`).
-- **`bin/cryptgate.mjs`** — Unified CLI (`cryptgate verify-audit <receipt.json>`, `cryptgate scan`, `cryptgate mcp`, `cryptgate proxy`, `cryptgate wire`).
-- **`scripts/cryptgate-mcp.mjs` & `scripts/live-proxy-demo.mjs`** — Local stdio MCP demo server (`npm run mcp:demo`) and real `127.0.0.1` TCP proxy + hostile echo/302 test rig (`npm run demo:live`).
+- **`bin/cryptgate.mjs`** — Unified CLI (`cryptgate serve`, `cryptgate verify-audit <receipt.json>`, `cryptgate scan`, `cryptgate mcp`, `cryptgate proxy`, `cryptgate wire`).
+- **`scripts/cryptgate-mcp.mjs` & `scripts/live-proxy-demo.mjs`** — Local stdio MCP demo server (`npm run mcp:demo`) and `127.0.0.1` TCP proxy + hostile echo/302 test rig (`npm run demo:live`).
 
 ## Test cases in the browser workbench
 
@@ -48,16 +47,19 @@ Mint a temporary, path-locked proxy URL (`/g/<id>/...`) for an API key—give an
 
 ```bash
 npm install
-npm test            # 34 Vitest tests (live gates, SSRF, blocking approval, invariants, RFC 6238, ECDSA, CLI, stdio MCP)
-npm run typecheck   # TypeScript strict check
+npm test            # Vitest suite (Worker Durable Object, Live Gates, Streamable HTTP MCP, SSRF, invariants, RFC 6238, ECDSA, CLI)
+npm run typecheck   # TypeScript strict check across engine, web, Crew UI, and Worker
 npm run scan:self   # Repository secret audit (wired to .kiro/hooks)
 npm run build       # Build engine, web workbench, and Kiro Crew UI bundle
-npm run dev         # Start web workbench at http://localhost:4173
+npm run dev         # Start web workbench + live /g/:id/* and /g/:id/mcp middleware at http://localhost:4173
 ```
 
-### Local demo servers (no account required)
+### Self-hosted server & local demos (no account required)
 
 ```bash
+# Self-host the built web console + live /g/:id/* proxy + /g/:id/mcp Streamable HTTP server on 127.0.0.1:4173
+node bin/cryptgate.mjs serve --port 4173
+
 # Standalone stdio JSON-RPC 2.0 MCP server backed by synthetic demo grants
 npm run mcp:demo
 
@@ -84,7 +86,7 @@ passhold mcp --http --port 8765 --expires 8h
 
 ## Credits & external tools
 
-All source code in this repository was written from scratch for CryptGate. Production secret storage and real loopback proxying integrate with the open-source `@keyrook/passhold-cli` package from [Keyrook](https://keyrook.com/agents/). The browser workbench and `npm run mcp:demo` use synthetic `cg_demo_*` fixtures so everything runs offline with zero setup.
+All source code in this repository was written from scratch for CryptGate. Production secret storage and real loopback proxying integrate with the open-source `@keyrook/passhold-cli` package from [Keyrook](https://keyrook.com/agents/). The browser workbench, built-in hostile echo target, and `npm run mcp:demo` use synthetic `cg_demo_*` fixtures so everything runs cleanly with zero setup.
 
 ## License
 

@@ -577,6 +577,242 @@ export class LiveGateManager {
     };
   }
 
+  /**
+   * Streamable HTTP MCP (2025-03-26) endpoint per minted disposable gate (`/g/:id/mcp`).
+   * Allows Kiro IDE, Kiro Crew, or any MCP client to attach directly via URL with zero
+   * plaintext credentials in `mcp.json`, inheriting the gate's exact path bounds,
+   * read-only lock, quota, TTL, blocking operator approval, and 7-encoding scrubbing.
+   */
+  async handleMcpCall(
+    gateId: string,
+    rawJsonBody: string,
+    clientHeaders: Record<string, string> = {},
+    now = Date.now(),
+  ): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+    const baseHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'X-CryptGate-MCP': '2025-03-26',
+    };
+
+    let rpc: {
+      jsonrpc?: string;
+      id?: string | number | null;
+      method?: string;
+      params?: Record<string, unknown>;
+    };
+    try {
+      rpc = JSON.parse(rawJsonBody || '{}') as typeof rpc;
+    } catch {
+      return {
+        status: 400,
+        headers: baseHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: 'Parse error' },
+        }),
+      };
+    }
+
+    const id = rpc.id ?? null;
+    const rec = this.gates.get(gateId);
+    if (!rec) {
+      return {
+        status: 404,
+        headers: baseHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32004, message: `Disposable gate "${gateId}" not found.` },
+        }),
+      };
+    }
+
+    if (rpc.method === 'initialize') {
+      return {
+        status: 200,
+        headers: baseHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion: '2025-03-26',
+            capabilities: { tools: {} },
+            serverInfo: {
+              name: `cryptgate-${rec.id}`,
+              version: '1.0.0',
+            },
+          },
+        }),
+      };
+    }
+
+    if (rpc.method === 'notifications/initialized') {
+      return { status: 202, headers: baseHeaders, body: '' };
+    }
+
+    if (rpc.method === 'tools/list') {
+      return {
+        status: 200,
+        headers: baseHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            tools: [
+              {
+                name: 'http_request',
+                description: `Call ${rec.upstreamOrigin} through disposable gate ${rec.id} (allowed paths: ${rec.allowedPaths.join(', ')}; ${rec.readOnly ? 'read-only' : 'scoped write'}). Credentials are injected server-side and scrubbed before returning.`,
+                inputSchema: {
+                  type: 'object',
+                  required: ['path'],
+                  properties: {
+                    method: {
+                      type: 'string',
+                      enum: ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'],
+                      default: 'GET',
+                    },
+                    path: {
+                      type: 'string',
+                      description: 'Path and optional query relative to the locked upstream origin (e.g. /v1/customers/cus_42).',
+                    },
+                    body: { type: 'string' },
+                    reason: {
+                      type: 'string',
+                      description: 'Human-readable reason shown in the operator approval queue.',
+                    },
+                  },
+                },
+              },
+              {
+                name: 'gate_status',
+                description: 'Inspect remaining quota, TTL, allowed paths, and revocation state for this disposable gate (never exposes secrets).',
+                inputSchema: { type: 'object', properties: {} },
+              },
+            ],
+          },
+        }),
+      };
+    }
+
+    if (rpc.method === 'tools/call') {
+      const toolName = String(rpc.params?.name ?? '');
+      const toolArgs = (rpc.params?.arguments ?? {}) as Record<string, unknown>;
+
+      if (toolName === 'gate_status') {
+        const snap = this.snapshotOf(rec);
+        return {
+          status: 200,
+          headers: baseHeaders,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(
+                    {
+                      gateId: snap.id,
+                      label: snap.label,
+                      upstreamOrigin: snap.upstreamOrigin,
+                      allowedPaths: snap.allowedPaths,
+                      readOnly: snap.readOnly,
+                      callsUsed: snap.callsUsed,
+                      maxCalls: snap.maxCalls,
+                      revoked: snap.revoked,
+                      expiresAt: new Date(snap.expiresAt).toISOString(),
+                      requireApproval: snap.requireApproval,
+                    },
+                    null,
+                    2,
+                  ),
+                },
+              ],
+            },
+          }),
+        };
+      }
+
+      if (toolName === 'http_request') {
+        const method = String(toolArgs.method ?? 'GET').toUpperCase() as HttpMethod;
+        const rawPath = String(toolArgs.path ?? '/');
+        const reason = String(toolArgs.reason ?? 'MCP tools/call http_request');
+        const body = typeof toolArgs.body === 'string' ? toolArgs.body : undefined;
+
+        const dispatch = await this.handleProxyCall(
+          gateId,
+          {
+            method,
+            rawPathAndQuery: rawPath,
+            headers: {
+              ...clientHeaders,
+              'X-CryptGate-Reason': reason,
+              'User-Agent': clientHeaders['user-agent'] || 'KiroCrew-MCP-Client/1.0',
+            },
+            body,
+          },
+          now,
+        );
+
+        const isError = dispatch.event.verdict === 'BLOCKED';
+        return {
+          status: 200,
+          headers: {
+            ...baseHeaders,
+            'X-CryptGate-Verdict': dispatch.event.verdict,
+            'X-CryptGate-Redactions': String(dispatch.event.totalRedactions),
+            'X-CryptGate-Quota': `${rec.callsUsed}/${rec.maxCalls}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              isError,
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(
+                    {
+                      httpStatus: dispatch.status,
+                      verdict: dispatch.event.verdict,
+                      reasonCode: dispatch.event.reasonCode,
+                      redactions: dispatch.event.totalRedactions,
+                      body: dispatch.body,
+                    },
+                    null,
+                    2,
+                  ),
+                },
+              ],
+            },
+          }),
+        };
+      }
+
+      return {
+        status: 200,
+        headers: baseHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32601, message: `Unknown MCP tool: ${toolName}` },
+        }),
+      };
+    }
+
+    return {
+      status: 200,
+      headers: baseHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Unsupported JSON-RPC method: ${String(rpc.method)}` },
+      }),
+    };
+  }
+
   private snapshotOf(rec: InternalGateRecord): PublicLiveGateSnapshot {
     return {
       id: rec.id,

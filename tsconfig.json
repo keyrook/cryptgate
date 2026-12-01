@@ -22,6 +22,7 @@
     "web/src/**/*.ts",
     "web/src/**/*.tsx",
     "ui/src/**/*.ts",
-    "ui/src/**/*.tsx"
+    "ui/src/**/*.tsx",
+    "worker/src/**/*.ts"
   ]
 }

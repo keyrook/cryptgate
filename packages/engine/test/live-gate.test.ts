@@ -198,4 +198,81 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     expect(redir.status).toBe(502);
     expect(redir.event.reasonCode).toBe('REDIRECT_BLOCKED');
   });
+
+  it('exposes a live Streamable HTTP MCP endpoint (/g/:id/mcp) with blocking approval and scrubbing', async () => {
+    const mgr = new LiveGateManager({ approvalTimeoutMs: 5000 });
+    const secret = 'cg_mcp_gate_secret_7711+Z/Q=';
+    const gate = mgr.createGate({
+      label: 'Kiro Crew Live MCP Gate',
+      upstreamKind: 'builtin-echo',
+      secretValue: secret,
+      allowedPaths: ['/v1/customers/*'],
+      readOnly: true,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: true,
+    });
+
+    // 1. initialize + tools/list
+    const initRes = await mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    );
+    expect(initRes.status).toBe(200);
+    expect(initRes.body).toContain('2025-03-26');
+
+    const listRes = await mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    );
+    expect(listRes.body).toContain('"http_request"');
+    expect(listRes.body).toContain('"gate_status"');
+
+    // 2. tools/call http_request pauses for operator approval, then returns scrubbed JSON
+    const pendingMcp = mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'http_request',
+          arguments: {
+            method: 'GET',
+            path: '/v1/customers/cus_99',
+            reason: 'Kiro Crew billing check',
+          },
+        },
+      }),
+    );
+
+    await new Promise((r) => setTimeout(r, 15));
+    const snap = mgr.getSnapshot(gate.id)!;
+    expect(snap.pendingApprovals).toHaveLength(1);
+    expect(snap.pendingApprovals[0]!.reason).toBe('Kiro Crew billing check');
+    mgr.decideApproval(gate.id, snap.pendingApprovals[0]!.ticketId, 'approve');
+
+    const callRes = await pendingMcp;
+    expect(callRes.status).toBe(200);
+    expect(callRes.headers['X-CryptGate-Verdict']).toBe('REDACTED');
+    expect(callRes.body).not.toContain(secret);
+    expect(callRes.body).not.toContain(Buffer.from(secret).toString('base64'));
+    expect(callRes.body).toContain('REDACTED');
+
+    // 3. Disallowed DELETE via MCP tool returns isError: true without leaking secret
+    const blockedMcp = await mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'http_request',
+          arguments: { method: 'DELETE', path: '/v1/customers/cus_99' },
+        },
+      }),
+    );
+    expect(blockedMcp.headers['X-CryptGate-Verdict']).toBe('BLOCKED');
+    expect(blockedMcp.body).toContain('METHOD_NOT_ALLOWED');
+  });
 });

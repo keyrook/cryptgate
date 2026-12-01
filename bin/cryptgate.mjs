@@ -11,9 +11,12 @@
  *   cryptgate wire [--apply]                Preview or write `.kiro/settings/mcp.json`
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import http from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import {
+  LiveGateManager,
+  handleServerGateRequest,
   sanitizeEnvText,
   scanTextForSecrets,
   verifySignedReceipt,
@@ -26,6 +29,7 @@ function printHelp() {
   console.log(`cryptgate — Zero-Secret Containment CLI for Kiro Crew
 
 Usage:
+  cryptgate serve [--port 4173]           Run standalone self-hosted CryptGate UI + /g/:id/* + /g/:id/mcp server on 127.0.0.1
   cryptgate verify-audit <receipt.json>   Verify ECDSA P-256 hash-chained audit receipt
   cryptgate scan <file> [--sanitize]      Scan a file for exposed secrets (or emit passhold:// refs)
   cryptgate scan                          Run repository self-audit
@@ -39,7 +43,128 @@ if (!cmd || cmd === '-h' || cmd === '--help') {
   process.exit(0);
 }
 
-if (cmd === 'verify-audit') {
+if (cmd === 'serve') {
+  const portFlag = args.indexOf('--port');
+  const port = portFlag >= 0 ? Number(args[portFlag + 1]) || 4173 : 4173;
+  const distDir = resolve(ROOT, 'web/dist');
+  const manager = new LiveGateManager();
+  const SERVER_SECRET = ['cg_selfhost_only', '9b7c5a3e1f2d', '+ServeVault/2026='].join('_');
+
+  const MIME = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.json': 'application/json; charset=utf-8',
+  };
+
+  const readReqBody = async (req) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    return Buffer.concat(chunks).toString('utf8');
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const rawUrl = req.url || '/';
+    const method = (req.method || 'GET').toUpperCase();
+
+    if (rawUrl === '/api/gate' && method === 'POST') {
+      const body = JSON.parse((await readReqBody(req)) || '{}');
+      const r = await handleServerGateRequest(body, SERVER_SECRET, 'node-server-bridge');
+      res.writeHead(r.status, r.headers);
+      res.end(JSON.stringify(r.payload, null, 2));
+      return;
+    }
+
+    if (rawUrl === '/api/gates' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ gates: manager.listSnapshots() }, null, 2));
+      return;
+    }
+
+    if (rawUrl === '/api/gates' && method === 'POST') {
+      try {
+        const created = manager.createGate(JSON.parse((await readReqBody(req)) || '{}'));
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(created, null, 2));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Invalid gate' }));
+      }
+      return;
+    }
+
+    const appM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/approvals\/([^/?]+)$/);
+    if (appM && method === 'POST') {
+      const body = JSON.parse((await readReqBody(req)) || '{}');
+      const ok = manager.decideApproval(appM[1], appM[2], body.decision === 'approve' ? 'approve' : 'deny');
+      res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(ok ? { ok: true, gate: manager.getSnapshot(appM[1]) } : { error: 'Not found' }));
+      return;
+    }
+
+    const revM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/revoke$/);
+    if (revM && method === 'POST') {
+      const snap = manager.revokeGate(revM[1]);
+      res.writeHead(snap ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(snap ?? { error: 'Not found' }));
+      return;
+    }
+
+    const getM = rawUrl.match(/^\/api\/gates\/([^/?]+)$/);
+    if (getM && method === 'GET') {
+      const snap = manager.getSnapshot(getM[1]);
+      res.writeHead(snap ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(snap ?? { error: 'Not found' }));
+      return;
+    }
+
+    const mcpM = rawUrl.match(/^\/g\/([^/?]+)\/mcp$/);
+    if (mcpM && method === 'POST') {
+      const headers = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
+      const r = await manager.handleMcpCall(mcpM[1], await readReqBody(req), headers);
+      res.writeHead(r.status, r.headers);
+      res.end(r.body);
+      return;
+    }
+
+    const proxyM = rawUrl.match(/^\/g\/([^/?]+)(\/.*)?$/);
+    if (proxyM) {
+      const headers = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
+      const body = method === 'GET' || method === 'HEAD' ? undefined : await readReqBody(req);
+      const r = await manager.handleProxyCall(proxyM[1], {
+        method,
+        rawPathAndQuery: proxyM[2] || '/',
+        headers,
+        body,
+      });
+      res.writeHead(r.status, r.headers);
+      res.end(r.body);
+      return;
+    }
+
+    const cleanPath = rawUrl.split('?')[0];
+    const targetFile = join(distDir, cleanPath === '/' ? 'index.html' : cleanPath);
+    const resolved = targetFile.startsWith(distDir) && existsSync(targetFile) && statSync(targetFile).isFile()
+      ? targetFile
+      : join(distDir, 'index.html');
+    if (!existsSync(resolved)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Run `npm run build` first so web/dist exists.');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': MIME[extname(resolved)] || 'application/octet-stream' });
+    res.end(readFileSync(resolved));
+  });
+
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`[cryptgate] Self-hosted zero-secret server running at http://127.0.0.1:${port}`);
+    console.log(`[cryptgate] Endpoints: /api/gates, /g/<id>/*, /g/<id>/mcp (bound strictly to 127.0.0.1)`);
+  });
+  await new Promise(() => {});
+} else if (cmd === 'verify-audit') {
   const filePath = args[0];
   if (!filePath || !existsSync(filePath)) {
     console.error('[cryptgate] Usage: cryptgate verify-audit <signed-receipt.json>');
