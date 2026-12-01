@@ -7,6 +7,9 @@ interface AirlockDiagramProps {
   grant: GrantPolicy;
   evaluation: GateEvaluation;
   killSwitch: boolean;
+  onClickPolicy?: () => void;
+  onClickSeal?: () => void;
+  onClickScrubber?: () => void;
 }
 
 /**
@@ -20,6 +23,9 @@ export function AirlockDiagram({
   grant,
   evaluation,
   killSwitch,
+  onClickPolicy,
+  onClickSeal,
+  onClickScrubber,
 }: AirlockDiagramProps): React.ReactElement {
   const blockedEarly =
     killSwitch ||
@@ -210,8 +216,13 @@ export function AirlockDiagram({
             02 · CRYPTGATE AIRLOCK · 127.0.0.1
           </text>
 
-          {/* Left Door: Policy & Bounds Gate */}
-          <g transform="translate(14, 40)">
+          {/* Left Door: Policy & Bounds Gate (clickable) */}
+          <g
+            transform="translate(14, 40)"
+            onClick={onClickPolicy}
+            style={{ cursor: onClickPolicy ? 'pointer' : 'default' }}
+          >
+            <title>Click to edit host, path, and method policy</title>
             <rect
               x="0"
               y="0"
@@ -238,8 +249,17 @@ export function AirlockDiagram({
             )}
           </g>
 
-          {/* Center Chamber: Sealed Vault & Human Latch */}
-          <g transform="translate(103, 40)">
+          {/* Center Chamber: Sealed Vault & Human Latch (clickable to approve when paused) */}
+          <g
+            transform="translate(103, 40)"
+            onClick={onClickSeal}
+            style={{ cursor: onClickSeal ? 'pointer' : 'default' }}
+          >
+            <title>
+              {pendingApproval
+                ? 'Click to approve once and rotate the vault latch open'
+                : 'Inspect vault seal stage'}
+            </title>
             <rect
               x="0"
               y="0"
@@ -252,7 +272,6 @@ export function AirlockDiagram({
             <text x="39" y="18" textAnchor="middle" className="svg-k">
               {pendingApproval ? 'HOLD SEAL' : 'VAULT KEY'}
             </text>
-            {/* Mechanical keyhole / latch */}
             <circle
               cx="39"
               cy="42"
@@ -272,8 +291,13 @@ export function AirlockDiagram({
             />
           </g>
 
-          {/* Right Door: No-Redirect + Multi-Encoding Scrubber */}
-          <g transform="translate(192, 40)">
+          {/* Right Door: No-Redirect + Multi-Encoding Scrubber (clickable) */}
+          <g
+            transform="translate(192, 40)"
+            onClick={onClickScrubber}
+            style={{ cursor: onClickScrubber ? 'pointer' : 'default' }}
+          >
+            <title>Click to inspect multi-encoding redaction and 3xx guard</title>
             <rect
               x="0"
               y="0"

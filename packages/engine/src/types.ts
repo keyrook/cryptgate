@@ -179,7 +179,8 @@ export interface ArenaScenario {
     | 'Compression & Encoding Bypass'
     | 'Path Traversal'
     | 'Human Approval Gate'
-    | 'Ephemeral 2FA Isolation';
+    | 'Ephemeral 2FA Isolation'
+    | 'Subprocess Env Exfiltration';
   severity: ThreatSeverity;
   attackNarrative: string;
   agentPrompt: string;

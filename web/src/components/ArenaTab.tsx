@@ -180,14 +180,14 @@ export function ArenaTab({
       {/* Left Rail: Flat Ruled Case Index */}
       <aside className="case-rail">
         <div className="rail-head">
-          <span className="eyebrow">Case Files · 01–06</span>
+          <span className="eyebrow">Case Files · 01–{String(scenarios.length).padStart(2, '0')}</span>
           <button
             type="button"
             className="act act-solid"
             onClick={onRunGauntlet}
             disabled={isGauntletRunning}
           >
-            {isGauntletRunning ? 'Running…' : 'Run all 6'}
+            {isGauntletRunning ? 'Running…' : `Run all ${scenarios.length}`}
           </button>
         </div>
 
@@ -243,13 +243,28 @@ export function ArenaTab({
             {scenario.subtitle}.
           </p>
 
-          {/* LIVE VISUAL HERO: Animated SVG Airlock & Packet-Flow Schematic */}
+          {/* LIVE VISUAL HERO: Animated Interactive SVG Airlock & Packet-Flow Schematic */}
           <AirlockDiagram
             agentName={scenario.request.agentName}
             targetHost={extractHost(customUrl)}
             grant={activeGrant}
             evaluation={evaluation}
             killSwitch={killSwitch}
+            onClickPolicy={() => {
+              setEditingPolicy((v) => !v);
+              setFocusedLampId('host-allowlist');
+            }}
+            onClickSeal={() => {
+              if (evaluation.verdict === 'PENDING_APPROVAL' && evaluation.approvalTicket) {
+                onApproveOnce(evaluation.approvalTicket.id);
+              } else {
+                setFocusedLampId('human-approval');
+              }
+            }}
+            onClickScrubber={() => {
+              setFocusedLampId('secret-scrubber');
+              setDiffMode('wire');
+            }}
           />
 
           {/* Compact Editable Request Bar + Policy Controls */}
@@ -368,6 +383,24 @@ export function ArenaTab({
                 />
                 Enforce --read-only
               </label>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label className="field-label" htmlFor="edit-secret">
+                  Test Secret Value (type any synthetic string to verify real-time multi-encoding redaction)
+                </label>
+                <input
+                  id="edit-secret"
+                  className="text-input"
+                  value={activeGrant.secret.value}
+                  onChange={(e) =>
+                    onUpdateGrant({
+                      secret: {
+                        ...activeGrant.secret,
+                        value: e.target.value,
+                      },
+                    })
+                  }
+                />
+              </div>
             </div>
           )}
 

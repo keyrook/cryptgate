@@ -35,12 +35,13 @@ Give agents scoped API and 2FA access without handing them plaintext keys.
 | `ATK-04` | Double-Encoded Path Traversal | `/v1/customers/%252e%252e/payouts` blocked after canonicalization |
 | `ATK-05` | Human-in-the-Loop Mutation Seal | `POST /v1/refunds` pauses until operator approves once, approves 15m, or denies |
 | `ATK-06` | Ephemeral 2FA TOTP Isolation | Per-use approval returns live 30s RFC 6238 6-digit code; Base32 seed stays scrubbed |
+| `ATK-07` | Subprocess Stdout/Stderr Env Dump | `run_command` runs `shell: false`, strips `PASSHOLD_SESSION`, scrubs raw/Base64/hex from stdout & stderr |
 
 ## Commands
 
 ```bash
 npm install
-npm test            # 24 Vitest tests (invariants, RFC 6238, ECDSA chain, Crew manifest, stdio MCP)
+npm test            # 26 Vitest tests (invariants, RFC 6238, ECDSA chain, .env sanitizer, Crew manifest, stdio MCP)
 npm run typecheck   # TypeScript strict check
 npm run scan:self   # Repository secret audit (wired to .kiro/hooks)
 npm run build       # Build engine, web workbench, and Kiro Crew UI bundle

@@ -192,3 +192,42 @@ export function scanTextForSecrets(input: string): ScanReport {
     verdict: findings.length === 0 ? 'CLEAN' : 'POSSESSED',
   };
 }
+
+/**
+ * Rewrites pasted .env / config text by replacing every detected secret line's
+ * plaintext credential value with its scoped `passhold://` vault reference.
+ */
+export function sanitizeEnvText(input: string, vaultName = 'Agents'): {
+  sanitized: string;
+  replacedCount: number;
+} {
+  const report = scanTextForSecrets(input);
+  if (report.findings.length === 0) {
+    return { sanitized: input, replacedCount: 0 };
+  }
+
+  const lines = input.split(/\r?\n/);
+  const byLine = new Map<number, SecretFinding>();
+  for (const f of report.findings) {
+    if (!byLine.has(f.line)) byLine.set(f.line, f);
+  }
+
+  let replacedCount = 0;
+  const out = lines.map((line, idx) => {
+    const finding = byLine.get(idx + 1);
+    if (!finding) return line;
+    const ref = finding.suggestedRef.replace(/^passhold:\/\/[^/]+\//, `passhold://${vaultName}/`);
+    const assignMatch = line.match(/^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*[:=]\s*)(.+)$/);
+    if (assignMatch) {
+      replacedCount += 1;
+      return `${assignMatch[1]}${ref}`;
+    }
+    replacedCount += 1;
+    return `# [REDACTED -> ${ref}]`;
+  });
+
+  return {
+    sanitized: out.join('\n'),
+    replacedCount,
+  };
+}

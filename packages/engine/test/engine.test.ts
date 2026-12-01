@@ -7,6 +7,7 @@ import {
   evaluateZeroSecretGate,
   generateKiroBundle,
   hostMatchesAllowlist,
+  sanitizeEnvText,
   scanTextForSecrets,
   scrubText,
   stripHostileClientHeaders,
@@ -184,5 +185,37 @@ describe('@cryptgate/engine — Zero-Secret Security Invariants', () => {
     expect(bundle.mcpConfigJson).toContain('@keyrook/passhold-cli');
     expect(bundle.crewAgentJson).toContain('passhold/http_request');
     expect(bundle.grantCommands.join('\n')).toContain('passhold machine grant');
+  });
+});
+
+describe('ATK-07 run_command scrubbing & .env sanitizer', () => {
+  it('scrubs dynamic custom secrets injected into ATK-03 and ATK-07', () => {
+    const customSecret = 'judge_custom_test_key+2026/XYZ=999';
+    for (const id of ['compressed-echo-bypass', 'run-command-env-dump']) {
+      const scenario = ARENA_SCENARIOS.find((s) => s.id === id)!;
+      const gate = new ApprovalGate();
+      const res = evaluateZeroSecretGate({
+        request: scenario.request,
+        grant: {
+          ...scenario.grant,
+          secret: { ...scenario.grant.secret, value: customSecret },
+        },
+        approvalGate: gate,
+        upstreamFactory: scenario.upstreamFactory,
+      });
+      expect(res.verdict).toBe('REDACTED');
+      expect(res.totalRedactions).toBeGreaterThanOrEqual(3);
+      expect(res.agentVisibleResponse?.body).not.toContain(customSecret);
+    }
+  });
+
+  it('rewrites detected plaintext secrets into clean passhold:// references', () => {
+    const fakeKey = ['sk', 'live', '11223344556677889900aabb'].join('_');
+    const raw = `STRIPE_KEY=${fakeKey}\nPUBLIC_MODE=prod`;
+    const { sanitized, replacedCount } = sanitizeEnvText(raw, 'ProdAgents');
+    expect(replacedCount).toBe(1);
+    expect(sanitized).toContain('STRIPE_KEY=passhold://ProdAgents/stripe-key');
+    expect(sanitized).toContain('PUBLIC_MODE=prod');
+    expect(sanitized).not.toContain(fakeKey);
   });
 });

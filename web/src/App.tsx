@@ -472,7 +472,7 @@ export function App(): React.ReactElement {
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (e.key >= '1' && e.key <= '6') {
+      if (e.key >= '1' && e.key <= String(ARENA_SCENARIOS.length)) {
         const idx = Number(e.key) - 1;
         const item = ARENA_SCENARIOS[idx];
         if (item) {
@@ -639,7 +639,7 @@ export function App(): React.ReactElement {
             Passhold Agents (@keyrook/passhold-cli)
           </a>
         </span>
-        <span>Keys: 1–6 case · R run all · K stop-all · Local synthetic fixtures</span>
+        <span>Keys: 1–{ARENA_SCENARIOS.length} case · R run all · K stop-all · Local synthetic fixtures</span>
       </footer>
     </div>
   );

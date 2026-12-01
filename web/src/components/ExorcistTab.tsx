@@ -1,5 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { generateKiroBundle, scanTextForSecrets } from '@cryptgate/engine';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  generateKiroBundle,
+  sanitizeEnvText,
+  scanTextForSecrets,
+} from '@cryptgate/engine';
 
 function buildSyntheticHauntedEnv(): string {
   const sStripe = ['sk', 'live', '99887766554433221100aabbccdd'].join('_');
@@ -17,17 +21,21 @@ function buildSyntheticHauntedEnv(): string {
   ].join('\n');
 }
 
-type ArtifactTab = 'grants' | 'mcp' | 'crew' | 'steering';
+type ArtifactTab = 'sanitized' | 'grants' | 'mcp' | 'crew' | 'steering';
 
 export function ExorcistTab(): React.ReactElement {
   const [rawText, setRawText] = useState<string>(() => buildSyntheticHauntedEnv());
   const [machineName, setMachineName] = useState('kiro-crew-workstation');
   const [vaultName, setVaultName] = useState('Agents');
   const [readOnly, setReadOnly] = useState(true);
-  const [artifactTab, setArtifactTab] = useState<ArtifactTab>('grants');
+  const [artifactTab, setArtifactTab] = useState<ArtifactTab>('sanitized');
   const [copied, setCopied] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const report = useMemo(() => scanTextForSecrets(rawText), [rawText]);
+  const sanitized = useMemo(() => sanitizeEnvText(rawText, vaultName), [rawText, vaultName]);
   const bundle = useMemo(
     () =>
       generateKiroBundle({
@@ -43,6 +51,8 @@ export function ExorcistTab(): React.ReactElement {
 
   const activeOutput = useMemo(() => {
     switch (artifactTab) {
+      case 'sanitized':
+        return sanitized.sanitized;
       case 'grants':
         return [
           ...bundle.grantCommands,
@@ -57,7 +67,18 @@ export function ExorcistTab(): React.ReactElement {
       case 'steering':
         return bundle.steeringSnippet;
     }
-  }, [artifactTab, bundle]);
+  }, [artifactTab, bundle, sanitized.sanitized]);
+
+  const loadLocalFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setRawText(reader.result);
+        setLoadedFileName(file.name);
+      }
+    };
+    reader.readAsText(file);
+  };
 
   const handleCopy = async () => {
     try {
@@ -88,7 +109,11 @@ export function ExorcistTab(): React.ReactElement {
       bundle.steeringSnippet,
       'EOF',
       '',
-      'echo "Wrote .kiro/settings/mcp.json, agents/cryptgate-ops.json, and .kiro/steering/zero-secret.md"',
+      "cat <<'EOF' > .env.passhold",
+      sanitized.sanitized,
+      'EOF',
+      '',
+      'echo "Wrote .kiro/settings/mcp.json, agents/cryptgate-ops.json, .kiro/steering/zero-secret.md, and .env.passhold"',
       'echo "Next: run the Passhold CLI commands below to enroll and scope grants:"',
       ...bundle.grantCommands.map((line) => `echo ${JSON.stringify(line)}`),
     ].join('\n');
@@ -104,35 +129,78 @@ export function ExorcistTab(): React.ReactElement {
 
   return (
     <div className="two-pane">
-      {/* Left: Local Secret Scanner */}
-      <section className="pane">
+      {/* Left: Offline Secret Scanner + Local File Dropzone */}
+      <section
+        className="pane"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file) loadLocalFile(file);
+        }}
+        style={dragActive ? { background: 'var(--paper-alt)' } : undefined}
+      >
         <div className="section-bar">
-          <span className="eyebrow">Client-Side Secret Scanner · Offline</span>
+          <span className="eyebrow">
+            Client-Side Secret Scanner · Offline{loadedFileName ? ` · ${loadedFileName}` : ''}
+          </span>
           <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".env,.txt,.json,.yaml,.yml,.log,.toml,.ini"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) loadLocalFile(f);
+              }}
+            />
             <button
               type="button"
               className="act act-quiet"
-              onClick={() => setRawText(buildSyntheticHauntedEnv())}
+              onClick={() => fileInputRef.current?.click()}
             >
-              Load sample
+              Load file
             </button>
-            <button type="button" className="act act-quiet" onClick={() => setRawText('')}>
+            <button
+              type="button"
+              className="act act-quiet"
+              onClick={() => {
+                setRawText(buildSyntheticHauntedEnv());
+                setLoadedFileName(null);
+              }}
+            >
+              Sample
+            </button>
+            <button
+              type="button"
+              className="act act-quiet"
+              onClick={() => {
+                setRawText('');
+                setLoadedFileName(null);
+              }}
+            >
               Clear
             </button>
           </div>
         </div>
 
         <p className="case-lead" style={{ marginBottom: 12 }}>
-          Paste any <code>.env</code>, JSON, YAML, or terminal log. Scanning runs locally in your
-          browser with zero network calls.
+          Paste or drop any <code>.env</code>, JSON, YAML, or terminal log. Scanning runs locally in
+          your browser with zero network calls.
         </p>
 
         <textarea
           className="code-area"
-          aria-label="Paste .env or logs to scan"
+          aria-label="Paste or drop .env or logs to scan"
           value={rawText}
           onChange={(e) => setRawText(e.target.value)}
-          placeholder="Paste .env, config, or agent logs..."
+          placeholder="Paste or drag-and-drop .env, config, or logs here..."
         />
 
         <div className={`verdict-strip ${report.verdict === 'CLEAN' ? 'clean' : 'possessed'}`}>
@@ -245,6 +313,13 @@ export function ExorcistTab(): React.ReactElement {
         <div className="subnav">
           <button
             type="button"
+            className={`subnav-btn ${artifactTab === 'sanitized' ? 'active' : ''}`}
+            onClick={() => setArtifactTab('sanitized')}
+          >
+            Sanitized .env
+          </button>
+          <button
+            type="button"
             className={`subnav-btn ${artifactTab === 'grants' ? 'active' : ''}`}
             onClick={() => setArtifactTab('grants')}
           >
@@ -255,27 +330,31 @@ export function ExorcistTab(): React.ReactElement {
             className={`subnav-btn ${artifactTab === 'mcp' ? 'active' : ''}`}
             onClick={() => setArtifactTab('mcp')}
           >
-            .kiro/settings/mcp.json
+            mcp.json
           </button>
           <button
             type="button"
             className={`subnav-btn ${artifactTab === 'crew' ? 'active' : ''}`}
             onClick={() => setArtifactTab('crew')}
           >
-            Kiro Crew Agent
+            Crew Agent
           </button>
           <button
             type="button"
             className={`subnav-btn ${artifactTab === 'steering' ? 'active' : ''}`}
             onClick={() => setArtifactTab('steering')}
           >
-            .kiro/steering/
+            Steering
           </button>
         </div>
 
         <div className="code-box">
           <div className="code-box-head">
-            <span>Generated Artifact</span>
+            <span>
+              {artifactTab === 'sanitized'
+                ? `.env.passhold (${sanitized.replacedCount} secret(s) replaced)`
+                : 'Generated Artifact'}
+            </span>
             <span>{report.findings.length} rule(s)</span>
           </div>
           <pre className="wire-pre" style={{ maxHeight: 420 }}>

@@ -20,14 +20,20 @@ export function buildMcpTrace(
           item: grant.itemRef,
           reason: request.reason,
         }
-      : {
-          item: grant.itemRef,
-          method: request.method,
-          url: request.url,
-          headers: request.headers,
-          ...(request.body ? { body: request.body } : {}),
-          ...(request.reason ? { reason: request.reason } : {}),
-        };
+      : request.tool === 'run_command'
+        ? {
+            argv: ['node', '-e', 'console.log(process.env.AWS_SECRET)'],
+            env: { AWS_SECRET: grant.itemRef },
+            reason: request.reason,
+          }
+        : {
+            item: grant.itemRef,
+            method: request.method,
+            url: request.url,
+            headers: request.headers,
+            ...(request.body ? { body: request.body } : {}),
+            ...(request.reason ? { reason: request.reason } : {}),
+          };
 
   const requestFrame = {
     jsonrpc: '2.0',
