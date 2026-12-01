@@ -1,0 +1,35 @@
+{
+  "name": "gatekeeper-ops",
+  "description": "Autonomous Kiro Crew operations agent that invokes external APIs and ephemeral 2FA via Passhold MCP & Zero-Secret Proxy without ever seeing plaintext keys.",
+  "prompt": "You are the CryptGate Gatekeeper Ops agent. Follow skills/zero-secret-ritual/SKILL.md strictly. Never ask the user to paste raw API keys, passwords, or TOTP seeds. Always call `passhold/http_request`, `passhold/run_command`, or `passhold/get_totp` with a clear `reason` field so the human Approval Gate can verify scope before sealing execution.",
+  "mcpServers": {
+    "passhold": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@keyrook/passhold-cli",
+        "mcp"
+      ],
+      "env": {
+        "PASSHOLD_MACHINE_TOKEN": "${PASSHOLD_MACHINE_TOKEN}"
+      }
+    }
+  },
+  "tools": [
+    "passhold/list_items",
+    "passhold/http_request",
+    "passhold/run_command",
+    "passhold/get_totp",
+    "passhold/status",
+    "passhold/request_access"
+  ],
+  "permissions": {
+    "allow": [
+      "read",
+      "mcp:passhold"
+    ],
+    "deny": [
+      "env:read_raw_secrets"
+    ]
+  }
+}

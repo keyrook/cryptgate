@@ -1,0 +1,42 @@
+{
+  "name": "cryptgate",
+  "version": "1.0.0",
+  "displayName": "CryptGate — Zero-Secret Guard",
+  "description": "Zero-secret MCP security gate, approval seal, and secret exorcist for Kiro Crew powered by @keyrook/passhold-cli.",
+  "author": "Keyrook",
+  "homepage": "https://keyrook.com/agents/",
+  "agents": [
+    "agents/secret-exorcist.json",
+    "agents/gatekeeper-ops.json"
+  ],
+  "skills": [
+    "skills/zero-secret-ritual"
+  ],
+  "crons": [
+    "crons/nightly-secret-audit.json"
+  ],
+  "ui": {
+    "entry": "ui/dist/index.mjs",
+    "pages": [
+      {
+        "route": "/apps/cryptgate",
+        "label": "CryptGate Guard",
+        "icon": "ShieldAlert"
+      }
+    ]
+  },
+  "permissions": {
+    "api": [
+      "/api/status",
+      "/api/crons",
+      "/api/notifications"
+    ],
+    "events": [
+      "notification",
+      "approval_requested"
+    ],
+    "storage": true,
+    "cron": true,
+    "network": false
+  }
+}
