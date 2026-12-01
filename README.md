@@ -1,11 +1,16 @@
 # CryptGate
 
-Zero-secret credential gate, Kiro Crew app, and browser containment workbench.
+Disposable scoped API gates for AI agents, Kiro Crew app, and zero-secret containment workbench.
 
-Give agents scoped API and 2FA access without handing them plaintext keys.
+Mint a temporary, path-locked proxy URL (`/g/<id>/...`) for an API key—give an agent or contractor 15 minutes and 10 read-only calls without handing them the raw key, pause live HTTP calls for human approval, and revoke access in one click.
 
 ## What is in this repo
 
+- **`Live Disposable API Gate` (`POST /api/gates`, `ALL /g/:id/*`)** — Real working zero-secret HTTP proxy running on both the local Node/Vite server and Cloudflare Pages Functions (`functions/api/gates/`, `functions/g/`):
+  - Issues path-locked, read-only, quota-capped, TTL-expiring proxy endpoints usable with `curl`, Kiro Crew, or SDK `baseURL` overrides
+  - SSRF protection blocking private RFC1918, loopback, and cloud metadata IPs for external HTTPS upstreams
+  - **Live blocking operator approval:** pauses real incoming HTTP calls on the server until you click Approve or Deny in the console
+  - Strips hostile client headers, blocks `3xx` redirects, scrubs 7 secret encodings from responses, and revokes instantly (`410 GATE_REVOKED`)
 - **`packages/engine` (`@cryptgate/engine`)** — Pure TypeScript security kernel with zero runtime dependencies (runs in Node 22 and modern browsers):
   - HTTPS and host allowlist enforcement (blocks suffix spoofing and non-loopback bridges)
   - Iterative percent-decoding and POSIX path canonicalization (catches `..`, `%2e%2e`, `%252e%252e`, null bytes, and backslashes)
@@ -43,7 +48,7 @@ Give agents scoped API and 2FA access without handing them plaintext keys.
 
 ```bash
 npm install
-npm test            # 26 Vitest tests (invariants, RFC 6238, ECDSA chain, .env sanitizer, Crew manifest, stdio MCP)
+npm test            # 34 Vitest tests (live gates, SSRF, blocking approval, invariants, RFC 6238, ECDSA, CLI, stdio MCP)
 npm run typecheck   # TypeScript strict check
 npm run scan:self   # Repository secret audit (wired to .kiro/hooks)
 npm run build       # Build engine, web workbench, and Kiro Crew UI bundle

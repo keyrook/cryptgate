@@ -1,12 +1,40 @@
 import { defineConfig, type Connect } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
-import { handleServerGateRequest, type ServerGateRequestBody } from '../packages/engine/src/index.js';
+import {
+  LiveGateManager,
+  handleServerGateRequest,
+  type CreateLiveGateInput,
+  type HttpMethod,
+  type ServerGateRequestBody,
+} from '../packages/engine/src/index.js';
+
+const sharedLiveGates = new LiveGateManager();
+
+async function readBody(req: Connect.IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function sendJson(res: { statusCode: number; setHeader: (k: string, v: string) => void; end: (b?: string) => void }, status: number, data: unknown): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(data, null, 2));
+}
 
 /**
- * Local Node server middleware matching `functions/api/gate.ts` so `npm run dev`
- * and `npm run preview` execute real server-side zero-secret isolation with a
- * server-only secret that never enters `web/dist/`.
+ * Local Node server middleware powering:
+ * - POST /api/gate                            (stateless server-isolated scenario proof)
+ * - POST /api/gates                           (mint a live disposable scoped proxy gate)
+ * - GET  /api/gates                           (list live gates — secrets never returned)
+ * - GET  /api/gates/:id                       (poll gate status, pending approvals, traffic)
+ * - POST /api/gates/:id/revoke                (instant kill-switch for gate)
+ * - POST /api/gates/:id/approvals/:ticketId   (approve or deny a paused live HTTP call)
+ * - ALL  /g/:id/*                             (real zero-secret HTTP proxy endpoint!)
  */
 function cryptGateServerMiddleware(): Connect.NextHandleFunction {
   const SERVER_ONLY_SECRET = [
@@ -16,34 +44,103 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
   ].join('_');
 
   return async (req, res, next) => {
-    if (req.url !== '/api/gate' || req.method !== 'POST') {
-      next();
+    const rawUrl = req.url || '/';
+    const method = (req.method || 'GET').toUpperCase() as HttpMethod;
+
+    // 1. Stateless Arena server-isolated verification (`POST /api/gate`)
+    if (rawUrl === '/api/gate' && method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req)) || '{}') as ServerGateRequestBody;
+        const result = await handleServerGateRequest(body, SERVER_ONLY_SECRET, 'node-server-bridge');
+        res.statusCode = result.status;
+        for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+        res.end(JSON.stringify(result.payload, null, 2));
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Bad request' });
+      }
       return;
     }
 
-    try {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-      const raw = Buffer.concat(chunks).toString('utf8');
-      const body = JSON.parse(raw || '{}') as ServerGateRequestBody;
-      const result = await handleServerGateRequest(body, SERVER_ONLY_SECRET, 'node-server-bridge');
-
-      res.statusCode = result.status;
-      for (const [k, v] of Object.entries(result.headers)) {
-        res.setHeader(k, v);
-      }
-      res.end(JSON.stringify(result.payload, null, 2));
-    } catch (err) {
-      res.statusCode = 400;
-      res.setHeader('Content-Type', 'application/json');
-      res.end(
-        JSON.stringify({
-          error: err instanceof Error ? err.message : 'Bad request',
-        }),
-      );
+    // 2. Live Disposable Gate Management API (`/api/gates...`)
+    if (rawUrl === '/api/gates' && method === 'GET') {
+      sendJson(res, 200, { gates: sharedLiveGates.listSnapshots() });
+      return;
     }
+
+    if (rawUrl === '/api/gates' && method === 'POST') {
+      try {
+        const input = JSON.parse((await readBody(req)) || '{}') as CreateLiveGateInput;
+        const created = sharedLiveGates.createGate(input);
+        sendJson(res, 201, created);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid gate config' });
+      }
+      return;
+    }
+
+    const approvalMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/approvals\/([^/?]+)$/);
+    if (approvalMatch && method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req)) || '{}') as { decision?: 'approve' | 'deny' };
+        const decision = body.decision === 'approve' ? 'approve' : 'deny';
+        const ok = sharedLiveGates.decideApproval(approvalMatch[1]!, approvalMatch[2]!, decision);
+        if (!ok) {
+          sendJson(res, 404, { error: 'Pending approval ticket not found or already decided.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, gate: sharedLiveGates.getSnapshot(approvalMatch[1]!) });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Bad approval payload' });
+      }
+      return;
+    }
+
+    const revokeMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/revoke$/);
+    if (revokeMatch && method === 'POST') {
+      const updated = sharedLiveGates.revokeGate(revokeMatch[1]!);
+      if (!updated) {
+        sendJson(res, 404, { error: 'Gate not found' });
+        return;
+      }
+      sendJson(res, 200, updated);
+      return;
+    }
+
+    const getMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)$/);
+    if (getMatch && method === 'GET') {
+      const snap = sharedLiveGates.getSnapshot(getMatch[1]!);
+      if (!snap) {
+        sendJson(res, 404, { error: 'Gate not found' });
+        return;
+      }
+      sendJson(res, 200, snap);
+      return;
+    }
+
+    // 3. REAL LIVE ZERO-SECRET PROXY ENDPOINT (`/g/:gateId/...`)
+    const proxyMatch = rawUrl.match(/^\/g\/([^/?]+)(\/.*)?$/);
+    if (proxyMatch) {
+      const gateId = proxyMatch[1]!;
+      const forwardPathAndQuery = proxyMatch[2] || '/';
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (typeof v === 'string') headers[k] = v;
+        else if (Array.isArray(v)) headers[k] = v.join(', ');
+      }
+      const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req);
+      const result = await sharedLiveGates.handleProxyCall(gateId, {
+        method,
+        rawPathAndQuery: forwardPathAndQuery,
+        headers,
+        body,
+      });
+      res.statusCode = result.status;
+      for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+      res.end(result.body);
+      return;
+    }
+
+    next();
   };
 }
 

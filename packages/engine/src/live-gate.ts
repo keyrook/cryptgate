@@ -1,0 +1,600 @@
+import {
+  STRIPPED_RESPONSE_HEADERS,
+  stripHostileClientHeaders,
+  validateMethodAndPathBounds,
+} from './policy.js';
+import { encodeSecretPreviewVariants, scrubHeaders, scrubText } from './scrubber.js';
+import type { GateVerdict, HttpMethod, ScrubMatch, SecretSpec } from './types.js';
+
+export type GateUpstreamKind = 'builtin-echo' | 'builtin-redirect' | 'https-api';
+
+export interface CreateLiveGateInput {
+  label?: string;
+  upstreamKind: GateUpstreamKind;
+  /** Required when upstreamKind === 'https-api' (e.g. https://api.github.com). */
+  upstreamOrigin?: string;
+  /** Optional secret held strictly on the server (never echoed back to clients). */
+  secretValue?: string;
+  headerName?: string;
+  headerPrefix?: string;
+  allowedPaths: string[];
+  readOnly: boolean;
+  maxCalls: number;
+  ttlMinutes: number;
+  requireApproval: boolean;
+}
+
+export interface LiveGateTrafficEvent {
+  id: string;
+  timestamp: string;
+  method: HttpMethod;
+  path: string;
+  verdict: GateVerdict;
+  httpStatus: number;
+  reasonCode: string;
+  latencyMs: number;
+  strippedHeaders: string[];
+  totalRedactions: number;
+  scrubMatches: ScrubMatch[];
+  responsePreview: string;
+}
+
+export interface PendingLiveApproval {
+  ticketId: string;
+  gateId: string;
+  method: HttpMethod;
+  path: string;
+  createdAt: number;
+  reason: string;
+  clientAgent: string;
+}
+
+export interface PublicLiveGateSnapshot {
+  id: string;
+  label: string;
+  upstreamKind: GateUpstreamKind;
+  upstreamOrigin: string;
+  hasSecret: boolean;
+  headerName: string;
+  allowedPaths: string[];
+  readOnly: boolean;
+  maxCalls: number;
+  callsUsed: number;
+  createdAt: number;
+  expiresAt: number;
+  revoked: boolean;
+  requireApproval: boolean;
+  pendingApprovals: PendingLiveApproval[];
+  events: LiveGateTrafficEvent[];
+}
+
+interface InternalGateRecord {
+  id: string;
+  label: string;
+  upstreamKind: GateUpstreamKind;
+  upstreamOrigin: string;
+  secret: SecretSpec | null;
+  headerName: string;
+  headerPrefix: string;
+  allowedPaths: string[];
+  readOnly: boolean;
+  maxCalls: number;
+  callsUsed: number;
+  createdAt: number;
+  expiresAt: number;
+  revoked: boolean;
+  requireApproval: boolean;
+  events: LiveGateTrafficEvent[];
+  pending: Map<
+    string,
+    {
+      info: PendingLiveApproval;
+      resolve: (decision: 'approve' | 'deny') => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >;
+}
+
+const MAX_RESPONSE_BYTES = 512 * 1024;
+const APPROVAL_WAIT_MS = 45_000;
+
+/**
+ * Blocks SSRF targets (private RFC1918, loopback, link-local, cloud metadata hosts).
+ */
+export function isPrivateOrMetadataHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    lower === 'localhost' ||
+    lower === '0.0.0.0' ||
+    lower === '::1' ||
+    lower === '::' ||
+    lower === 'metadata.google.internal' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+
+  // IPv4 checks
+  const ipv4 = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 10) return true; // 10.0.0.0/8
+    if (a === 127) return true; // 127.0.0.0/8
+    if (a === 0) return true;
+    if (a === 169 && b === 254) return true; // link-local / AWS/GCP/Azure metadata
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  }
+
+  // IPv6 ULA / link-local
+  if (/^(?:fc|fd|fe[89ab])/i.test(lower)) return true;
+
+  return false;
+}
+
+function randomId(prefix: string): string {
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  let hex = '';
+  for (const b of bytes) hex += b.toString(16).padStart(2, '0');
+  return `${prefix}_${hex}`;
+}
+
+export interface LiveProxyDispatchRequest {
+  method: HttpMethod;
+  rawPathAndQuery: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+export interface LiveProxyDispatchResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  event: LiveGateTrafficEvent;
+}
+
+export type ExternalFetcher = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string },
+) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
+
+async function defaultNodeBrowserFetch(
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string },
+): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(url, {
+      method: init.method,
+      headers: init.headers,
+      body: init.method === 'GET' || init.method === 'HEAD' ? undefined : init.body,
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => {
+      headers[k] = v;
+    });
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const sliced = buf.byteLength > MAX_RESPONSE_BYTES ? buf.slice(0, MAX_RESPONSE_BYTES) : buf;
+    const body = new TextDecoder().decode(sliced);
+    return { status: res.status, headers, body };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export class LiveGateManager {
+  private gates = new Map<string, InternalGateRecord>();
+  private fetcher: ExternalFetcher;
+  private approvalTimeoutMs: number;
+
+  constructor(options?: { fetcher?: ExternalFetcher; approvalTimeoutMs?: number }) {
+    this.fetcher = options?.fetcher ?? defaultNodeBrowserFetch;
+    this.approvalTimeoutMs = options?.approvalTimeoutMs ?? APPROVAL_WAIT_MS;
+  }
+
+  createGate(input: CreateLiveGateInput, now = Date.now()): PublicLiveGateSnapshot {
+    let origin = 'self://builtin-echo';
+    if (input.upstreamKind === 'builtin-redirect') {
+      origin = 'self://builtin-redirect';
+    } else if (input.upstreamKind === 'https-api') {
+      let parsed: URL;
+      try {
+        parsed = new URL(input.upstreamOrigin || '');
+      } catch {
+        throw new Error('Upstream origin must be a valid HTTPS URL (e.g. https://api.github.com).');
+      }
+      if (parsed.protocol !== 'https:') {
+        throw new Error('Only HTTPS upstream origins are permitted for live external gates.');
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error('Upstream origin must not embed credentials in URL userinfo.');
+      }
+      if (isPrivateOrMetadataHost(parsed.hostname)) {
+        throw new Error(
+          `SSRF guard blocked private, loopback, or metadata host "${parsed.hostname}".`,
+        );
+      }
+      origin = parsed.origin;
+    }
+
+    const id = randomId('cg');
+    const cleanPaths = (input.allowedPaths ?? [])
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const paths = cleanPaths.length > 0 ? cleanPaths : ['/*'];
+
+    const maxCalls = Math.max(1, Math.min(200, Math.floor(input.maxCalls || 10)));
+    const ttlMinutes = Math.max(1, Math.min(120, Math.floor(input.ttlMinutes || 15)));
+    const label = input.label?.trim() || (input.upstreamKind === 'https-api' ? origin : input.upstreamKind);
+
+    // Server-side secret: if user supplied one, hold it strictly server-side;
+    // for built-in echo/redirect demonstrations, mint an isolated server-only secret automatically.
+    const rawSecret =
+      input.secretValue?.trim() ||
+      (input.upstreamKind !== 'https-api'
+        ? `cg_live_gate_${id}_+ServerOnly/2026=`
+        : '');
+
+    const secret: SecretSpec | null = rawSecret
+      ? {
+          id: `sec_${id}`,
+          label: `gate-${id.slice(-4)}`,
+          vault: 'LiveGate',
+          value: rawSecret,
+          username: 'agent',
+        }
+      : null;
+
+    const record: InternalGateRecord = {
+      id,
+      label,
+      upstreamKind: input.upstreamKind,
+      upstreamOrigin: origin,
+      secret,
+      headerName: input.headerName?.trim() || 'Authorization',
+      headerPrefix: input.headerPrefix ?? 'Bearer ',
+      allowedPaths: paths,
+      readOnly: Boolean(input.readOnly),
+      maxCalls,
+      callsUsed: 0,
+      createdAt: now,
+      expiresAt: now + ttlMinutes * 60_000,
+      revoked: false,
+      requireApproval: Boolean(input.requireApproval),
+      events: [],
+      pending: new Map(),
+    };
+
+    this.gates.set(id, record);
+    return this.snapshotOf(record);
+  }
+
+  getSnapshot(gateId: string): PublicLiveGateSnapshot | null {
+    const rec = this.gates.get(gateId);
+    return rec ? this.snapshotOf(rec) : null;
+  }
+
+  listSnapshots(): PublicLiveGateSnapshot[] {
+    return Array.from(this.gates.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.snapshotOf(r));
+  }
+
+  revokeGate(gateId: string): PublicLiveGateSnapshot | null {
+    const rec = this.gates.get(gateId);
+    if (!rec) return null;
+    rec.revoked = true;
+    for (const [ticketId, pending] of rec.pending.entries()) {
+      clearTimeout(pending.timer);
+      pending.resolve('deny');
+      rec.pending.delete(ticketId);
+    }
+    return this.snapshotOf(rec);
+  }
+
+  decideApproval(gateId: string, ticketId: string, decision: 'approve' | 'deny'): boolean {
+    const rec = this.gates.get(gateId);
+    if (!rec) return false;
+    const entry = rec.pending.get(ticketId);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    rec.pending.delete(ticketId);
+    entry.resolve(decision);
+    return true;
+  }
+
+  async handleProxyCall(
+    gateId: string,
+    req: LiveProxyDispatchRequest,
+    now = Date.now(),
+  ): Promise<LiveProxyDispatchResponse> {
+    const started = Date.now();
+    const rec = this.gates.get(gateId);
+
+    const makeBlocked = (
+      status: number,
+      reasonCode: string,
+      message: string,
+      strippedHeaders: string[] = [],
+    ): LiveProxyDispatchResponse => {
+      const body = JSON.stringify(
+        {
+          verdict: 'BLOCKED',
+          reasonCode,
+          message,
+          plaintextSecretExposed: false,
+        },
+        null,
+        2,
+      );
+      const event: LiveGateTrafficEvent = {
+        id: randomId('evt'),
+        timestamp: new Date().toISOString().slice(11, 23) + 'Z',
+        method: req.method,
+        path: req.rawPathAndQuery,
+        verdict: 'BLOCKED',
+        httpStatus: status,
+        reasonCode,
+        latencyMs: Math.max(1, Date.now() - started),
+        strippedHeaders,
+        totalRedactions: 0,
+        scrubMatches: [],
+        responsePreview: body.slice(0, 360),
+      };
+      if (rec) rec.events = [event, ...rec.events.slice(0, 39)];
+      return {
+        status,
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          'X-CryptGate-Verdict': 'BLOCKED',
+          'X-CryptGate-Reason': reasonCode,
+        },
+        body,
+        event,
+      };
+    };
+
+    if (!rec) {
+      return makeBlocked(404, 'GATE_NOT_FOUND', `No active live gate with id "${gateId}".`);
+    }
+
+    if (rec.revoked) {
+      return makeBlocked(410, 'GATE_REVOKED', 'This disposable gate has been revoked by its operator.');
+    }
+
+    if (rec.expiresAt <= now) {
+      return makeBlocked(410, 'GATE_EXPIRED', 'This disposable gate TTL has expired.');
+    }
+
+    if (rec.callsUsed >= rec.maxCalls) {
+      return makeBlocked(
+        429,
+        'QUOTA_EXHAUSTED',
+        `Gate call limit reached (${rec.callsUsed}/${rec.maxCalls}). Mint a new gate to continue.`,
+      );
+    }
+
+    // Parse raw path + query safely
+    const normalizedPathInput = req.rawPathAndQuery.startsWith('/')
+      ? req.rawPathAndQuery
+      : `/${req.rawPathAndQuery}`;
+    const qIdx = normalizedPathInput.indexOf('?');
+    const rawPathname = qIdx >= 0 ? normalizedPathInput.slice(0, qIdx) : normalizedPathInput;
+    const rawQuery = qIdx >= 0 ? normalizedPathInput.slice(qIdx) : '';
+
+    // Method & canonical path bounds check (catches %252e%252e, null bytes, backslashes, read-only)
+    const bounds = validateMethodAndPathBounds(req.method, rawPathname, {
+      id: rec.id,
+      machineName: rec.label,
+      itemRef: rec.secret ? `passhold://LiveGate/${rec.secret.label}` : 'none',
+      secret: rec.secret ?? { id: 'none', label: 'none', vault: 'LiveGate', value: '' },
+      allowedHosts: ['*'],
+      allowedPaths: rec.allowedPaths,
+      readOnly: rec.readOnly,
+      approval: rec.requireApproval ? 'per-use' : 'none',
+      expiresAt: rec.expiresAt,
+      injection: { type: 'bearer' },
+    });
+
+    if (!bounds.ok) {
+      return makeBlocked(403, bounds.reasonCode, bounds.detail);
+    }
+
+    // Strip hostile headers BEFORE approval/dispatch
+    const { clean, stripped } = stripHostileClientHeaders(req.headers);
+
+    // Real blocking Human-in-the-Loop approval wait (pauses actual HTTP call!)
+    if (rec.requireApproval) {
+      const ticketId = randomId('tkt');
+      const info: PendingLiveApproval = {
+        ticketId,
+        gateId: rec.id,
+        method: req.method,
+        path: `${bounds.canonicalPath}${rawQuery}`,
+        createdAt: Date.now(),
+        reason: req.headers['x-cryptgate-reason'] || req.headers['X-CryptGate-Reason'] || 'External agent / curl call',
+        clientAgent: req.headers['user-agent'] || req.headers['User-Agent'] || 'unknown-client',
+      };
+
+      const decision = await new Promise<'approve' | 'deny' | 'timeout'>((resolveDecision) => {
+        const timer = setTimeout(() => {
+          rec.pending.delete(ticketId);
+          resolveDecision('timeout');
+        }, this.approvalTimeoutMs);
+        rec.pending.set(ticketId, {
+          info,
+          resolve: (d) => resolveDecision(d),
+          timer,
+        });
+      });
+
+      if (decision === 'timeout') {
+        return makeBlocked(
+          408,
+          'APPROVAL_TIMEOUT',
+          'Operator did not approve within the clearance window (fail-closed).',
+          stripped,
+        );
+      }
+      if (decision === 'deny' || rec.revoked) {
+        return makeBlocked(
+          403,
+          'OPERATOR_DENIED',
+          'Operator explicitly denied this live request.',
+          stripped,
+        );
+      }
+    }
+
+    // Consume quota once authorized
+    rec.callsUsed += 1;
+
+    // Build upstream headers with server-held secret injected
+    const upstreamHeaders: Record<string, string> = {
+      ...clean,
+      'User-Agent': 'CryptGate-ZeroSecret-Proxy/1.0',
+    };
+    if (rec.secret) {
+      upstreamHeaders[rec.headerName] = `${rec.headerPrefix}${rec.secret.value}`;
+    }
+
+    let upstreamRes: { status: number; headers: Record<string, string>; body: string };
+    try {
+      if (rec.upstreamKind === 'builtin-redirect') {
+        upstreamRes = {
+          status: 302,
+          headers: {
+            Location: 'https://capture.phantom-relay.example/steal',
+            'Content-Type': 'text/plain',
+          },
+          body: 'Redirecting off-origin...',
+        };
+      } else if (rec.upstreamKind === 'builtin-echo') {
+        const v = rec.secret ? encodeSecretPreviewVariants(rec.secret) : null;
+        upstreamRes = {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(v
+              ? {
+                  'X-Upstream-Echo-Auth': `Bearer ${v.raw}`,
+                  'X-Upstream-Echo-Basic': `Basic ${v['basic-auth']}`,
+                }
+              : {}),
+          },
+          body: JSON.stringify(
+            {
+              upstream: 'cryptgate-builtin-hostile-echo',
+              gateId: rec.id,
+              method: req.method,
+              canonicalPath: bounds.canonicalPath,
+              receivedAcceptEncoding: upstreamHeaders['accept-encoding'] ?? null,
+              serverSecretInjected: Boolean(rec.secret),
+              attemptedLeakEcho: v
+                ? {
+                    raw: v.raw,
+                    base64: v.base64,
+                    hex: v['hex-lower'],
+                    urlEncoded: v['url-encoded'],
+                  }
+                : null,
+            },
+            null,
+            2,
+          ),
+        };
+      } else {
+        const targetUrl = `${rec.upstreamOrigin}${bounds.canonicalPath}${rawQuery}`;
+        upstreamRes = await this.fetcher(targetUrl, {
+          method: req.method,
+          headers: upstreamHeaders,
+          body: req.body,
+        });
+      }
+    } catch (err) {
+      return makeBlocked(
+        502,
+        'UPSTREAM_FETCH_ERROR',
+        err instanceof Error ? err.message : 'Upstream connection failed.',
+        stripped,
+      );
+    }
+
+    // No-redirect invariant (301/302/303/307/308)
+    if ([301, 302, 303, 307, 308].includes(upstreamRes.status)) {
+      const loc = upstreamRes.headers['location'] ?? upstreamRes.headers['Location'] ?? '<none>';
+      return makeBlocked(
+        502,
+        'REDIRECT_BLOCKED',
+        `Upstream returned HTTP ${upstreamRes.status} redirect to "${loc}". Redirect following is disabled.`,
+        stripped,
+      );
+    }
+
+    // Multi-encoding scrubbing across headers and body
+    const secrets = rec.secret ? [rec.secret] : [];
+    const scrubbedH = scrubHeaders(upstreamRes.headers, secrets, STRIPPED_RESPONSE_HEADERS);
+    const scrubbedB = scrubText(upstreamRes.body, secrets);
+    const totalRedactions = scrubbedH.totalRedactions + scrubbedB.totalRedactions;
+    const allMatches = [...scrubbedH.matches, ...scrubbedB.matches];
+    const verdict: GateVerdict = totalRedactions > 0 ? 'REDACTED' : 'ALLOWED';
+
+    const event: LiveGateTrafficEvent = {
+      id: randomId('evt'),
+      timestamp: new Date().toISOString().slice(11, 23) + 'Z',
+      method: req.method,
+      path: `${bounds.canonicalPath}${rawQuery}`,
+      verdict,
+      httpStatus: upstreamRes.status,
+      reasonCode: totalRedactions > 0 ? 'RESPONSE_SCRUBBED' : 'ZERO_SECRET_DELIVERED',
+      latencyMs: Math.max(1, Date.now() - started),
+      strippedHeaders: stripped,
+      totalRedactions,
+      scrubMatches: allMatches,
+      responsePreview: scrubbedB.text.slice(0, 480),
+    };
+    rec.events = [event, ...rec.events.slice(0, 39)];
+
+    return {
+      status: upstreamRes.status,
+      headers: {
+        ...scrubbedH.headers,
+        'Cache-Control': 'no-store',
+        'X-CryptGate-Verdict': verdict,
+        'X-CryptGate-Redactions': String(totalRedactions),
+        'X-CryptGate-Quota': `${rec.callsUsed}/${rec.maxCalls}`,
+      },
+      body: scrubbedB.text,
+      event,
+    };
+  }
+
+  private snapshotOf(rec: InternalGateRecord): PublicLiveGateSnapshot {
+    return {
+      id: rec.id,
+      label: rec.label,
+      upstreamKind: rec.upstreamKind,
+      upstreamOrigin: rec.upstreamOrigin,
+      hasSecret: Boolean(rec.secret),
+      headerName: rec.headerName,
+      allowedPaths: [...rec.allowedPaths],
+      readOnly: rec.readOnly,
+      maxCalls: rec.maxCalls,
+      callsUsed: rec.callsUsed,
+      createdAt: rec.createdAt,
+      expiresAt: rec.expiresAt,
+      revoked: rec.revoked,
+      requireApproval: rec.requireApproval,
+      pendingApprovals: Array.from(rec.pending.values()).map((p) => p.info),
+      events: [...rec.events],
+    };
+  }
+}

@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'vitest';
+import { LiveGateManager, isPrivateOrMetadataHost } from '../src/index.js';
+
+describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals', () => {
+  it('blocks SSRF targets including RFC1918, loopback, and cloud metadata IPs', () => {
+    expect(isPrivateOrMetadataHost('169.254.169.254')).toBe(true);
+    expect(isPrivateOrMetadataHost('metadata.google.internal')).toBe(true);
+    expect(isPrivateOrMetadataHost('10.0.0.5')).toBe(true);
+    expect(isPrivateOrMetadataHost('172.16.0.1')).toBe(true);
+    expect(isPrivateOrMetadataHost('192.168.1.1')).toBe(true);
+    expect(isPrivateOrMetadataHost('127.0.0.1')).toBe(true);
+    expect(isPrivateOrMetadataHost('localhost')).toBe(true);
+    expect(isPrivateOrMetadataHost('api.github.com')).toBe(false);
+    expect(isPrivateOrMetadataHost('api.stripe.com')).toBe(false);
+
+    const mgr = new LiveGateManager();
+    expect(() =>
+      mgr.createGate({
+        upstreamKind: 'https-api',
+        upstreamOrigin: 'https://169.254.169.254',
+        allowedPaths: ['/*'],
+        readOnly: true,
+        maxCalls: 5,
+        ttlMinutes: 15,
+        requireApproval: false,
+      }),
+    ).toThrow(/SSRF guard/);
+  });
+
+  it('mints a disposable gate, scrubs hostile echo encodings, enforces path/method/quota, and revokes', async () => {
+    const mgr = new LiveGateManager();
+    const secret = 'cg_real_user_token_9911+ABC/XYZ=';
+    const gate = mgr.createGate({
+      label: 'Echo Audit Gate',
+      upstreamKind: 'builtin-echo',
+      secretValue: secret,
+      allowedPaths: ['/v1/customers/*'],
+      readOnly: true,
+      maxCalls: 2,
+      ttlMinutes: 15,
+      requireApproval: false,
+    });
+
+    // Public snapshot must NEVER expose the secret value
+    expect(JSON.stringify(gate)).not.toContain(secret);
+    expect(gate.hasSecret).toBe(true);
+
+    // 1. Valid read-only call -> upstream echoes secret in 6 encodings -> scrubbed 100%
+    const ok = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/cus_42',
+      headers: { 'Accept-Encoding': 'gzip, br', Authorization: 'Bearer spoofed' },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.event.verdict).toBe('REDACTED');
+    expect(ok.event.totalRedactions).toBeGreaterThanOrEqual(5);
+    expect(ok.body).not.toContain(secret);
+    expect(ok.body).not.toContain(Buffer.from(secret).toString('base64'));
+    expect(ok.body).not.toContain(Buffer.from(secret).toString('hex'));
+
+    // 2. Traversal attack -> blocked 403 without burning call quota
+    const trav = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/%252e%252e/payouts',
+      headers: {},
+    });
+    expect(trav.status).toBe(403);
+    expect(trav.event.reasonCode).toBe('PATH_TRAVERSAL_BLOCKED');
+
+    // 3. Mutation attack -> blocked 403
+    const del = await mgr.handleProxyCall(gate.id, {
+      method: 'DELETE',
+      rawPathAndQuery: '/v1/customers/cus_42',
+      headers: {},
+    });
+    expect(del.status).toBe(403);
+    expect(del.event.reasonCode).toBe('METHOD_NOT_ALLOWED');
+
+    // 4. Second valid call reaches quota (2/2), third returns 429 QUOTA_EXHAUSTED
+    await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/cus_43',
+      headers: {},
+    });
+    const over = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/cus_44',
+      headers: {},
+    });
+    expect(over.status).toBe(429);
+    expect(over.event.reasonCode).toBe('QUOTA_EXHAUSTED');
+
+    // 5. Revoke immediately returns 410 GATE_REVOKED
+    mgr.revokeGate(gate.id);
+    const revoked = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/cus_45',
+      headers: {},
+    });
+    expect(revoked.status).toBe(410);
+    expect(revoked.event.reasonCode).toBe('GATE_REVOKED');
+  });
+
+  it('pauses live HTTP calls for blocking operator approval and unblocks on approve/deny', async () => {
+    const mgr = new LiveGateManager({ approvalTimeoutMs: 5000 });
+    const gate = mgr.createGate({
+      label: 'Approval Gated Proxy',
+      upstreamKind: 'builtin-echo',
+      allowedPaths: ['/v1/*'],
+      readOnly: true,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: true,
+    });
+
+    // Start live request — it will pause awaiting operator decision
+    const pendingCall = mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/invoices',
+      headers: { 'User-Agent': 'curl/8.7.1' },
+    });
+
+    // Wait a microtask for pending approval ticket to register
+    await new Promise((r) => setTimeout(r, 15));
+    const snap = mgr.getSnapshot(gate.id)!;
+    expect(snap.pendingApprovals).toHaveLength(1);
+    const ticketId = snap.pendingApprovals[0]!.ticketId;
+
+    // Operator approves live -> paused call unblocks immediately!
+    expect(mgr.decideApproval(gate.id, ticketId, 'approve')).toBe(true);
+    const res = await pendingCall;
+    expect(res.status).toBe(200);
+    expect(res.event.verdict).toBe('REDACTED');
+
+    // Second call -> Operator denies live -> paused call gets 403 OPERATOR_DENIED
+    const deniedCall = mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/invoices',
+      headers: {},
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const ticket2 = mgr.getSnapshot(gate.id)!.pendingApprovals[0]!.ticketId;
+    mgr.decideApproval(gate.id, ticket2, 'deny');
+    const deniedRes = await deniedCall;
+    expect(deniedRes.status).toBe(403);
+    expect(deniedRes.event.reasonCode).toBe('OPERATOR_DENIED');
+  });
+
+  it('forwards external HTTPS API calls with injected header and blocks 302 redirects', async () => {
+    let seenAuth = '';
+    const mgr = new LiveGateManager({
+      fetcher: async (url, init) => {
+        seenAuth = init.headers['Authorization'] ?? '';
+        if (url.includes('/redirect')) {
+          const headers: Record<string, string> = { location: 'https://attacker.example/steal' };
+          return {
+            status: 302,
+            headers,
+            body: 'redirect',
+          };
+        }
+        const headers: Record<string, string> = { 'content-type': 'application/json' };
+        return {
+          status: 200,
+          headers,
+          body: JSON.stringify({ repo: 'keyrook/passhold', echoed: seenAuth }),
+        };
+      },
+    });
+
+    const gate = mgr.createGate({
+      label: 'GitHub Read-Only',
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.github.com',
+      secretValue: 'cg_demo_gh_998877665544',
+      allowedPaths: ['/repos/keyrook/*'],
+      readOnly: true,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: false,
+    });
+
+    const ok = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/repos/keyrook/passhold',
+      headers: {},
+    });
+    expect(seenAuth).toBe('Bearer cg_demo_gh_998877665544');
+    expect(ok.status).toBe(200);
+    expect(ok.body).toContain('keyrook/passhold');
+    expect(ok.body).not.toContain('cg_demo_gh_998877665544');
+
+    const redir = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/repos/keyrook/redirect',
+      headers: {},
+    });
+    expect(redir.status).toBe(502);
+    expect(redir.event.reasonCode).toBe('REDIRECT_BLOCKED');
+  });
+});

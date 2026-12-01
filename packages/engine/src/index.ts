@@ -12,3 +12,4 @@ export * from './mcp-trace.js';
 export * from './edge-handler.js';
 export * from './github-auditor.js';
 export * from './hijack-lab.js';
+export * from './live-gate.js';

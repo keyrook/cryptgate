@@ -19,10 +19,11 @@ import { ArenaTab } from './components/ArenaTab.js';
 import { AuditLedger } from './components/AuditLedger.js';
 import { CrewBridgeTab } from './components/CrewBridgeTab.js';
 import { ExorcistTab } from './components/ExorcistTab.js';
+import { LiveGateTab } from './components/LiveGateTab.js';
 import { OscilloscopeCanvas } from './components/OscilloscopeCanvas.js';
 import { playCryptCue, type SoundCue } from './sound.js';
 
-type MainTab = 'arena' | 'exorcist' | 'crew';
+type MainTab = 'live' | 'arena' | 'exorcist' | 'crew';
 type SurfaceTheme = 'paper' | 'ink';
 
 function verdictToCue(verdict: GateEvaluation['verdict']): SoundCue {
@@ -97,9 +98,13 @@ function readInitialQuery(): {
 
 export function App(): React.ReactElement {
   const initialQuery = useMemo(() => readInitialQuery(), []);
+  const hasCaseParam = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('case'),
+    [],
+  );
   const gate = useMemo(() => new ApprovalGate(), []);
   const [theme, setTheme] = useState<SurfaceTheme>('paper');
-  const [activeTab, setActiveTab] = useState<MainTab>('arena');
+  const [activeTab, setActiveTab] = useState<MainTab>(hasCaseParam ? 'arena' : 'live');
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(initialQuery.scenarioId);
   const [customUrl, setCustomUrl] = useState<string>(initialQuery.url);
   const [customMethod, setCustomMethod] = useState<HttpMethod>(initialQuery.method);
@@ -508,24 +513,31 @@ export function App(): React.ReactElement {
         <nav className="nav-links" aria-label="Primary sections">
           <button
             type="button"
+            className={`nav-link ${activeTab === 'live' ? 'active' : ''}`}
+            onClick={() => setActiveTab('live')}
+          >
+            01 Live Gate
+          </button>
+          <button
+            type="button"
             className={`nav-link ${activeTab === 'arena' ? 'active' : ''}`}
             onClick={() => setActiveTab('arena')}
           >
-            01 Arena
+            02 Arena
           </button>
           <button
             type="button"
             className={`nav-link ${activeTab === 'exorcist' ? 'active' : ''}`}
             onClick={() => setActiveTab('exorcist')}
           >
-            02 Scanner &amp; Forge
+            03 Scanner
           </button>
           <button
             type="button"
             className={`nav-link ${activeTab === 'crew' ? 'active' : ''}`}
             onClick={() => setActiveTab('crew')}
           >
-            03 Crew &amp; Bridge
+            04 Crew &amp; Bridge
           </button>
         </nav>
 
@@ -589,6 +601,7 @@ export function App(): React.ReactElement {
 
       {/* Active Workspace */}
       <main>
+        {activeTab === 'live' && <LiveGateTab />}
         {activeTab === 'arena' && (
           <>
             <ArenaTab
