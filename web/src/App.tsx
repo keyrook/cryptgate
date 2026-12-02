@@ -19,7 +19,7 @@ import { ArenaTab } from './components/ArenaTab.js';
 import { AuditLedger } from './components/AuditLedger.js';
 import { CrewBridgeTab } from './components/CrewBridgeTab.js';
 import { ExorcistTab } from './components/ExorcistTab.js';
-import { LiveGateTab, type LiveGateTelemetry } from './components/LiveGateTab.js';
+import { LiveGateTab, type LiveGateSeed, type LiveGateTelemetry } from './components/LiveGateTab.js';
 import { OscilloscopeCanvas } from './components/OscilloscopeCanvas.js';
 import { playCryptCue, type SoundCue } from './sound.js';
 
@@ -117,6 +117,8 @@ export function App(): React.ReactElement {
   );
   const [sealsStamped, setSealsStamped] = useState(0);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveGateTelemetry | null>(null);
+  const [liveStopAllSignal, setLiveStopAllSignal] = useState(0);
+  const [scannerSeed, setScannerSeed] = useState<LiveGateSeed | null>(null);
 
   // WebCrypto ECDSA P-256 tamper-evident audit chain state
   const [auditEntries, setAuditEntries] = useState<SignedAuditEntry[]>([]);
@@ -293,9 +295,21 @@ export function App(): React.ReactElement {
   const handleToggleKillSwitch = useCallback(() => {
     clearGauntletTimers();
     setIsGauntletRunning(false);
+    // When triggered on 01 Live Gate (or engaging globally), revoke active disposable live gates on server!
+    if (activeTab === 'live' && liveTelemetry && !liveTelemetry.revoked) {
+      setLiveStopAllSignal((n) => n + 1);
+      if (!gate.isKilled()) gate.triggerKillSwitch();
+      setRevision((n) => n + 1);
+      playCryptCue('killswitch', soundEnabled);
+      return;
+    }
     const engaging = !gate.isKilled();
-    if (engaging) gate.triggerKillSwitch();
-    else gate.releaseKillSwitch();
+    if (engaging) {
+      gate.triggerKillSwitch();
+      setLiveStopAllSignal((n) => n + 1);
+    } else {
+      gate.releaseKillSwitch();
+    }
     setRevision((n) => n + 1);
     playCryptCue(engaging ? 'killswitch' : 'allowed', soundEnabled);
     appendSignedAudit({
@@ -308,7 +322,7 @@ export function App(): React.ReactElement {
         ? 'All agent machines paused via stop-all breaker.'
         : 'Agent machines unpaused; policy invariants restored.',
     });
-  }, [appendSignedAudit, clearGauntletTimers, gate, soundEnabled]);
+  }, [activeTab, appendSignedAudit, clearGauntletTimers, gate, liveTelemetry, soundEnabled]);
 
   const handleApproveOnce = (ticketId: string) => {
     gate.approveOnce(ticketId);
@@ -624,7 +638,14 @@ export function App(): React.ReactElement {
 
       {/* Active Workspace */}
       <main>
-        {activeTab === 'live' && <LiveGateTab onTelemetryChange={setLiveTelemetry} />}
+        {activeTab === 'live' && (
+          <LiveGateTab
+            onTelemetryChange={setLiveTelemetry}
+            stopAllSignal={liveStopAllSignal}
+            seedPreset={scannerSeed}
+            onConsumeSeed={() => setScannerSeed(null)}
+          />
+        )}
         {activeTab === 'arena' && (
           <>
             <ArenaTab
@@ -664,7 +685,14 @@ export function App(): React.ReactElement {
             />
           </>
         )}
-        {activeTab === 'exorcist' && <ExorcistTab />}
+        {activeTab === 'exorcist' && (
+          <ExorcistTab
+            onSealInLiveGate={(seed) => {
+              setScannerSeed(seed);
+              setActiveTab('live');
+            }}
+          />
+        )}
         {activeTab === 'crew' && <CrewBridgeTab />}
       </main>
 

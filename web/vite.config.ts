@@ -109,8 +109,15 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
     if (approvalMatch && method === 'POST') {
       if (!enforceOperator(approvalMatch[1]!)) return;
       try {
-        const body = JSON.parse((await readBody(req)) || '{}') as { decision?: 'approve' | 'deny' };
-        const decision = body.decision === 'approve' ? 'approve' : 'deny';
+        const body = JSON.parse((await readBody(req)) || '{}') as {
+          decision?: 'approve' | 'approve-session' | 'deny';
+        };
+        const decision =
+          body.decision === 'approve-session'
+            ? 'approve-session'
+            : body.decision === 'approve'
+              ? 'approve'
+              : 'deny';
         const ok = sharedLiveGates.decideApproval(approvalMatch[1]!, approvalMatch[2]!, decision);
         if (!ok) {
           sendJson(res, 404, { error: 'Pending approval ticket not found or already decided.' });

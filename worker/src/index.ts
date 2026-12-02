@@ -196,12 +196,16 @@ export class GateCoordinator {
     if (appMatch && method === 'POST') {
       const authErr = this.checkOperator(appMatch[1]!, request);
       if (authErr) return authErr;
-      const body = (await request.json().catch(() => ({}))) as { decision?: 'approve' | 'deny' };
-      const ok = this.manager.decideApproval(
-        appMatch[1]!,
-        appMatch[2]!,
-        body.decision === 'approve' ? 'approve' : 'deny',
-      );
+      const body = (await request.json().catch(() => ({}))) as {
+        decision?: 'approve' | 'approve-session' | 'deny';
+      };
+      const decision =
+        body.decision === 'approve-session'
+          ? 'approve-session'
+          : body.decision === 'approve'
+            ? 'approve'
+            : 'deny';
+      const ok = this.manager.decideApproval(appMatch[1]!, appMatch[2]!, decision);
       if (!ok) return jsonResponse(404, { error: 'Approval ticket not found or already decided.' });
       return jsonResponse(200, { ok: true, gate: this.manager.getSnapshot(appMatch[1]!) });
     }

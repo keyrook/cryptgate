@@ -122,7 +122,13 @@ if (cmd === 'serve') {
     if (appM && method === 'POST') {
       if (!checkOp(appM[1])) return;
       const body = JSON.parse((await readReqBody(req)) || '{}');
-      const ok = manager.decideApproval(appM[1], appM[2], body.decision === 'approve' ? 'approve' : 'deny');
+      const decision =
+        body.decision === 'approve-session'
+          ? 'approve-session'
+          : body.decision === 'approve'
+            ? 'approve'
+            : 'deny';
+      const ok = manager.decideApproval(appM[1], appM[2], decision);
       res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(ok ? { ok: true, gate: manager.getSnapshot(appM[1]) } : { error: 'Not found' }));
       return;

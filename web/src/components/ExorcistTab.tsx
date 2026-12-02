@@ -7,7 +7,93 @@ import {
   scanTextForSecrets,
   selectAuditCandidatePaths,
   type RepoAuditReport,
+  type SecretFinding,
 } from '@cryptgate/engine';
+import type { LiveGateSeed } from './LiveGateTab.js';
+
+interface ExorcistTabProps {
+  onSealInLiveGate?: (seed: LiveGateSeed) => void;
+}
+
+function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
+  const haystack = `${finding.kind} ${finding.variableName ?? ''}`.toLowerCase();
+  if (haystack.includes('stripe')) {
+    return {
+      label: `Scoped Stripe Gate (${finding.variableName || 'STRIPE'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.stripe.com',
+      allowedPaths: '/v1/customers/*, /v1/invoices/*',
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+      readOnly: true,
+      requireApproval: true,
+      note: `Quarantined ${finding.kind} (line ${finding.line}) into a scoped read-only Stripe gate.`,
+    };
+  }
+  if (haystack.includes('anthropic') || haystack.includes('claude')) {
+    return {
+      label: `Scoped Anthropic Gate (${finding.variableName || 'ANTHROPIC'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.anthropic.com',
+      allowedPaths: '/v1/messages',
+      headerName: 'x-api-key',
+      headerPrefix: '',
+      readOnly: false,
+      requireApproval: true,
+      note: `Quarantined ${finding.kind} (line ${finding.line}) with x-api-key header injection.`,
+    };
+  }
+  if (haystack.includes('openai')) {
+    return {
+      label: `Scoped OpenAI Gate (${finding.variableName || 'OPENAI'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.openai.com',
+      allowedPaths: '/v1/models, /v1/responses',
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+      readOnly: false,
+      requireApproval: true,
+      note: `Quarantined ${finding.kind} (line ${finding.line}) into an approval-gated OpenAI proxy.`,
+    };
+  }
+  if (haystack.includes('github')) {
+    return {
+      label: `Scoped GitHub Gate (${finding.variableName || 'GITHUB'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.github.com',
+      allowedPaths: '/repos/*, /user',
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+      readOnly: true,
+      requireApproval: true,
+      note: `Quarantined ${finding.kind} (line ${finding.line}) into a read-only GitHub API gate.`,
+    };
+  }
+  if (haystack.includes('cloudflare')) {
+    return {
+      label: `Scoped Cloudflare Gate (${finding.variableName || 'CLOUDFLARE'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.cloudflare.com',
+      allowedPaths: '/client/v4/zones/*',
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+      readOnly: true,
+      requireApproval: true,
+      note: `Quarantined ${finding.kind} (line ${finding.line}) into a read-only Cloudflare gate.`,
+    };
+  }
+  return {
+    label: `Scoped ${finding.variableName || finding.kind} Gate`,
+    upstreamKind: 'builtin-echo',
+    upstreamOrigin: 'https://api.github.com',
+    allowedPaths: '/v1/*',
+    headerName: 'Authorization',
+    headerPrefix: 'Bearer ',
+    readOnly: true,
+    requireApproval: true,
+    note: `Quarantined ${finding.kind} (line ${finding.line}) — review upstream HTTPS target and mint.`,
+  };
+}
 
 function buildSyntheticHauntedEnv(): string {
   const sStripe = ['sk', 'live', '99887766554433221100aabbccdd'].join('_');
@@ -27,7 +113,7 @@ function buildSyntheticHauntedEnv(): string {
 
 type ArtifactTab = 'sanitized' | 'grants' | 'mcp' | 'crew' | 'steering';
 
-export function ExorcistTab(): React.ReactElement {
+export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.ReactElement {
   const [rawText, setRawText] = useState<string>(() => buildSyntheticHauntedEnv());
   const [machineName, setMachineName] = useState('kiro-crew-workstation');
   const [vaultName, setVaultName] = useState('Agents');
@@ -385,7 +471,29 @@ export function ExorcistTab(): React.ReactElement {
               {' → '}
               <span style={{ color: 'var(--forest)' }}>{finding.suggestedRef}</span>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>{finding.remediation}</div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ fontSize: 12, color: 'var(--ink-2)', flex: 1 }}>
+                {finding.remediation}
+              </div>
+              {onSealInLiveGate && (
+                <button
+                  type="button"
+                  className="act act-quiet"
+                  style={{ height: 24, flexShrink: 0 }}
+                  onClick={() => onSealInLiveGate(findingToLiveGateSeed(finding))}
+                >
+                  Seal into Live Gate →
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </section>

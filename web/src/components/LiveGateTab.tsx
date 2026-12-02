@@ -51,8 +51,23 @@ export interface LiveGateTelemetry {
   revoked: boolean;
 }
 
+export interface LiveGateSeed {
+  label: string;
+  upstreamKind: GateUpstreamKind;
+  upstreamOrigin: string;
+  allowedPaths: string;
+  headerName: string;
+  headerPrefix: string;
+  readOnly: boolean;
+  requireApproval: boolean;
+  note: string;
+}
+
 interface LiveGateTabProps {
   onTelemetryChange?: (telemetry: LiveGateTelemetry | null) => void;
+  stopAllSignal?: number;
+  seedPreset?: LiveGateSeed | null;
+  onConsumeSeed?: () => void;
 }
 
 interface LiveCallOutput {
@@ -62,6 +77,7 @@ interface LiveCallOutput {
   verdict: string;
   redactions: string;
   quota: string;
+  headers?: Record<string, string>;
   body: string;
   latencyMs: number;
 }
@@ -86,17 +102,26 @@ function formatRemaining(expiresAt: number, nowMs: number): string {
   return `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 }
 
-export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.ReactElement {
+export function LiveGateTab({
+  onTelemetryChange,
+  stopAllSignal = 0,
+  seedPreset = null,
+  onConsumeSeed,
+}: LiveGateTabProps): React.ReactElement {
   // Mint form state
   const [label, setLabel] = useState('Scoped Customer Echo Gate');
   const [upstreamKind, setUpstreamKind] = useState<GateUpstreamKind>('builtin-echo');
   const [upstreamOrigin, setUpstreamOrigin] = useState('https://api.github.com');
+  const [authScheme, setAuthScheme] = useState<'bearer' | 'anthropic' | 'x-api-key' | 'custom'>('bearer');
+  const [customHeaderName, setCustomHeaderName] = useState('X-API-Key');
+  const [customHeaderPrefix, setCustomHeaderPrefix] = useState('');
   const [secretValue, setSecretValue] = useState('');
   const [allowedPaths, setAllowedPaths] = useState('/v1/customers/*');
   const [readOnly, setReadOnly] = useState(true);
   const [maxCalls, setMaxCalls] = useState(10);
   const [ttlMinutes, setTtlMinutes] = useState(15);
   const [requireApproval, setRequireApproval] = useState(true);
+  const [seedNote, setSeedNote] = useState<string | null>(null);
 
   const [minting, setMinting] = useState(false);
   const [mintError, setMintError] = useState<string | null>(null);
@@ -118,6 +143,22 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
   >([]);
   const [customMethod, setCustomMethod] = useState<HttpMethod>('GET');
   const [customPath, setCustomPath] = useState('/v1/customers/cus_42');
+  const [customBody, setCustomBody] = useState('{\n  "action": "triage",\n  "ticket": 409\n}');
+
+  const resolvedHeaderName =
+    authScheme === 'bearer'
+      ? 'Authorization'
+      : authScheme === 'anthropic'
+        ? 'x-api-key'
+        : authScheme === 'x-api-key'
+          ? 'X-API-Key'
+          : customHeaderName.trim() || 'Authorization';
+  const resolvedHeaderPrefix =
+    authScheme === 'bearer'
+      ? 'Bearer '
+      : authScheme === 'custom'
+        ? customHeaderPrefix
+        : '';
 
   // Push real Live Gate telemetry straight up to the top Seismograph & KPI bar
   useEffect(() => {
@@ -183,6 +224,68 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     void refreshGates();
   }, [refreshGates]);
 
+  // Apply handoff preset when user clicks "Seal into Live Gate ->" from 03 Scanner
+  useEffect(() => {
+    if (!seedPreset) return;
+    setLabel(seedPreset.label);
+    setUpstreamKind(seedPreset.upstreamKind);
+    setUpstreamOrigin(seedPreset.upstreamOrigin);
+    setAllowedPaths(seedPreset.allowedPaths);
+    setReadOnly(seedPreset.readOnly);
+    setRequireApproval(seedPreset.requireApproval);
+    if (seedPreset.headerName.toLowerCase() === 'x-api-key' && seedPreset.headerPrefix === '') {
+      setAuthScheme(seedPreset.headerName === 'x-api-key' ? 'anthropic' : 'x-api-key');
+    } else if (seedPreset.headerName === 'Authorization' && seedPreset.headerPrefix === 'Bearer ') {
+      setAuthScheme('bearer');
+    } else {
+      setAuthScheme('custom');
+      setCustomHeaderName(seedPreset.headerName);
+      setCustomHeaderPrefix(seedPreset.headerPrefix);
+    }
+    setSeedNote(seedPreset.note);
+    setActiveGate(null);
+    setLastCall(null);
+    setAgentLog([]);
+    onConsumeSeed?.();
+  }, [seedPreset, onConsumeSeed]);
+
+  // Wire global masthead "Stop-All" button to revoke ALL active disposable gates on server!
+  useEffect(() => {
+    if (!stopAllSignal) return;
+    void (async () => {
+      const tokenMap = readOperatorTokenMap();
+      const idsToRevoke = new Set<string>();
+      for (const g of allGates) {
+        if (!g.revoked) idsToRevoke.add(g.id);
+      }
+      if (activeGate && !activeGate.revoked) idsToRevoke.add(activeGate.id);
+      for (const gid of idsToRevoke) {
+        const tok = tokenMap[gid];
+        if (!tok) continue;
+        try {
+          await fetch(`/api/gates/${gid}/revoke`, {
+            method: 'POST',
+            headers: { 'X-CryptGate-Operator-Token': tok },
+          });
+        } catch {
+          // Best-effort revoke
+        }
+      }
+      if (idsToRevoke.size > 0) {
+        setAgentLog((prev) => [
+          ...prev,
+          {
+            id: `stopall_${Date.now()}`,
+            tag: 'BLOCKED',
+            text: `Global Stop-All revoked ${idsToRevoke.size} active live gate(s) on server (HTTP 410 GATE_REVOKED).`,
+          },
+        ]);
+        await refreshGates(activeGate?.id);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stopAllSignal]);
+
   // Poll active gate every 750ms so external `curl` / MCP calls & blocking approvals appear live!
   useEffect(() => {
     if (!activeGate || activeGate.revoked) return;
@@ -243,6 +346,8 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     upstreamKind: GateUpstreamKind;
     upstreamOrigin?: string;
     secretValue?: string;
+    headerName?: string;
+    headerPrefix?: string;
     allowedPaths: string[];
     readOnly: boolean;
     maxCalls: number;
@@ -289,11 +394,14 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
   const handleMintGate = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setAgentLog([]);
+    setSeedNote(null);
     await mintGateWithConfig({
       label,
       upstreamKind,
       upstreamOrigin: upstreamKind === 'https-api' ? upstreamOrigin : undefined,
       secretValue: secretValue.trim() || undefined,
+      headerName: resolvedHeaderName,
+      headerPrefix: resolvedHeaderPrefix,
       allowedPaths: allowedPaths
         .split(',')
         .map((p) => p.trim())
@@ -448,7 +556,15 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
         cache: 'no-store',
         headers: { 'X-CryptGate-Operator-Token': opTok },
       });
-      if (endSnap.ok) setActiveGate((await endSnap.json()) as PublicLiveGateSnapshot);
+      if (endSnap.ok) {
+        const snap = (await endSnap.json()) as PublicLiveGateSnapshot;
+        setActiveGate(snap);
+        if (snap.events[0]?.scrubbedHeaders) {
+          setLastCall((prev) =>
+            prev ? { ...prev, headers: snap.events[0]!.scrubbedHeaders } : prev,
+          );
+        }
+      }
 
       // Automatically cryptographically verify the live server ECDSA P-256 receipt!
       const recRes = await fetch(`/api/gates/${gid}/receipt`, {
@@ -535,9 +651,12 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     }
   };
 
-  const handleDecideApproval = async (ticketId: string, decision: 'approve' | 'deny') => {
+  const handleDecideApproval = async (
+    ticketId: string,
+    decision: 'approve' | 'approve-session' | 'deny',
+  ) => {
     if (!activeGate) return;
-    if (decision === 'approve') {
+    if (decision === 'approve' || decision === 'approve-session') {
       setApprovalsByGate((prev) => ({ ...prev, [activeGate.id]: (prev[activeGate.id] ?? 0) + 1 }));
     }
     const res = await fetch(`/api/gates/${activeGate.id}/approvals/${ticketId}`, {
@@ -643,7 +762,15 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
         cache: 'no-store',
         headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
       });
-      if (snapRes.ok) setActiveGate((await snapRes.json()) as PublicLiveGateSnapshot);
+      if (snapRes.ok) {
+        const snap = (await snapRes.json()) as PublicLiveGateSnapshot;
+        setActiveGate(snap);
+        if (snap.events[0]?.scrubbedHeaders) {
+          setLastCall((prev) =>
+            prev ? { ...prev, headers: snap.events[0]!.scrubbedHeaders } : prev,
+          );
+        }
+      }
     } catch (err) {
       setLastCall({
         method: 'POST',
@@ -660,22 +787,34 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     }
   };
 
-  const fireRealCall = async (method: HttpMethod, samplePath: string, tag: string) => {
+  const fireRealCall = async (
+    method: HttpMethod,
+    samplePath: string,
+    tag: string,
+    payloadBody?: string,
+  ) => {
     if (!activeGate) return;
+    const sessionActive = Boolean(
+      activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > Date.now(),
+    );
     setInFlightLabel(
-      activeGate.requireApproval && method === 'GET' && !samplePath.includes('%252e')
+      activeGate.requireApproval && !sessionActive && !samplePath.includes('%252e')
         ? `Paused awaiting operator clearance (${method} ${samplePath})…`
         : `Sending ${tag}…`,
     );
     const t0 = performance.now();
     try {
+      const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
+      const reqHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        Authorization: 'Bearer spoofed_by_untrusted_agent',
+        'X-CryptGate-Reason': `Live workbench test: ${tag}`,
+      };
+      if (hasBody) reqHeaders['Content-Type'] = 'application/json';
       const res = await fetch(`/g/${activeGate.id}${samplePath}`, {
         method,
-        headers: {
-          Accept: 'application/json',
-          Authorization: 'Bearer spoofed_by_untrusted_agent',
-          'X-CryptGate-Reason': `Live workbench test: ${tag}`,
-        },
+        headers: reqHeaders,
+        body: hasBody ? payloadBody : undefined,
       });
       const body = await res.text();
       setLastCall({
@@ -688,12 +827,20 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
         body,
         latencyMs: Math.max(1, Math.round(performance.now() - t0)),
       });
-      // Immediately refresh snapshot after call completes
+      // Immediately refresh snapshot after call completes & attach scrubbed response headers
       const snapRes = await fetch(`/api/gates/${activeGate.id}`, {
         cache: 'no-store',
         headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
       });
-      if (snapRes.ok) setActiveGate((await snapRes.json()) as PublicLiveGateSnapshot);
+      if (snapRes.ok) {
+        const snap = (await snapRes.json()) as PublicLiveGateSnapshot;
+        setActiveGate(snap);
+        if (snap.events[0]?.scrubbedHeaders) {
+          setLastCall((prev) =>
+            prev ? { ...prev, headers: snap.events[0]!.scrubbedHeaders } : prev,
+          );
+        }
+      }
     } catch (err) {
       setLastCall({
         method,
@@ -840,8 +987,56 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
           )}
 
           <div>
+            <label className="field-label" htmlFor="gate-auth-scheme">
+              Auth Header Injection
+            </label>
+            <select
+              id="gate-auth-scheme"
+              className="text-input"
+              value={authScheme}
+              onChange={(e) =>
+                setAuthScheme(e.target.value as 'bearer' | 'anthropic' | 'x-api-key' | 'custom')
+              }
+            >
+              <option value="bearer">Authorization: Bearer &lt;secret&gt; (OpenAI / Stripe / GitHub)</option>
+              <option value="anthropic">x-api-key: &lt;secret&gt; (Anthropic Claude)</option>
+              <option value="x-api-key">X-API-Key: &lt;secret&gt; (SaaS / REST)</option>
+              <option value="custom">Custom Header Name &amp; Prefix</option>
+            </select>
+          </div>
+
+          {authScheme === 'custom' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label className="field-label" htmlFor="gate-hdr-name">
+                  Header Name
+                </label>
+                <input
+                  id="gate-hdr-name"
+                  className="text-input"
+                  value={customHeaderName}
+                  onChange={(e) => setCustomHeaderName(e.target.value)}
+                  placeholder="X-API-Key"
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="gate-hdr-prefix">
+                  Prefix (optional)
+                </label>
+                <input
+                  id="gate-hdr-prefix"
+                  className="text-input"
+                  value={customHeaderPrefix}
+                  onChange={(e) => setCustomHeaderPrefix(e.target.value)}
+                  placeholder="Token "
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
             <label className="field-label" htmlFor="gate-secret">
-              Server-Sealed Bearer Secret (optional — wiped from browser on mint)
+              Server-Sealed Secret ({resolvedHeaderName} — wiped on mint)
             </label>
             <input
               id="gate-secret"
@@ -851,11 +1046,17 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
               onChange={(e) => setSecretValue(e.target.value)}
               placeholder={
                 upstreamKind === 'https-api'
-                  ? 'Optional token (blank works for public GitHub repos)'
+                  ? 'Optional token (blank works for public npm/GitHub APIs)'
                   : 'Leave blank to auto-generate isolated server secret'
               }
             />
           </div>
+
+          {seedNote && (
+            <div className="verdict-strip clean" style={{ margin: 0 }}>
+              <span>{seedNote}</span>
+            </div>
+          )}
 
           <div>
             <label className="field-label" htmlFor="gate-paths">
@@ -1106,6 +1307,13 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                       </button>
                       <button
                         type="button"
+                        className="act act-quiet"
+                        onClick={() => void handleDecideApproval(ticket.ticketId, 'approve-session')}
+                      >
+                        Approve 15m Session
+                      </button>
+                      <button
+                        type="button"
                         className="act act-danger"
                         onClick={() => void handleDecideApproval(ticket.ticketId, 'deny')}
                       >
@@ -1209,10 +1417,14 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                   </span>
                 </div>
                 <div className="spec-cell">
-                  <span className="spec-k">Protection</span>
+                  <span className="spec-k">Protection ({activeGate.headerName})</span>
                   <span className="spec-v">
                     {activeGate.readOnly ? 'read-only' : 'write'} ·{' '}
-                    {activeGate.requireApproval ? 'approval' : 'auto'}
+                    {activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > nowMs
+                      ? '15m session'
+                      : activeGate.requireApproval
+                        ? 'approval'
+                        : 'auto'}
                   </span>
                 </div>
               </div>
@@ -1314,43 +1526,68 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                 </button>
               </div>
 
-              {/* Editable Custom Live Request Probe (try any Method + Path directly!) */}
+              {/* Editable Custom Live Request Probe (try any Method + Path + optional JSON Body directly!) */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   const cleanPath = customPath.trim() || '/';
-                  void fireRealCall(customMethod, cleanPath, `Custom ${customMethod}`);
+                  const hasBody =
+                    customMethod === 'POST' || customMethod === 'PUT' || customMethod === 'PATCH';
+                  void fireRealCall(
+                    customMethod,
+                    cleanPath,
+                    `Custom ${customMethod}`,
+                    hasBody ? customBody : undefined,
+                  );
                 }}
-                style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}
+                style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
               >
-                <select
-                  aria-label="Custom HTTP method"
-                  className="select-input"
-                  style={{ width: 96, height: 32 }}
-                  value={customMethod}
-                  onChange={(e) => setCustomMethod(e.target.value as HttpMethod)}
-                >
-                  <option value="GET">GET</option>
-                  <option value="POST">POST</option>
-                  <option value="PUT">PUT</option>
-                  <option value="PATCH">PATCH</option>
-                  <option value="DELETE">DELETE</option>
-                </select>
-                <input
-                  aria-label="Custom proxy path"
-                  className="text-input"
-                  style={{ flex: 1, minWidth: 220, height: 32 }}
-                  value={customPath}
-                  onChange={(e) => setCustomPath(e.target.value)}
-                  placeholder="/v1/customers/cus_42 or /v1/customers/%252e%252e/payouts"
-                />
-                <button type="submit" className="act act-quiet" style={{ height: 32 }}>
-                  Send Custom Live Call
-                </button>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <select
+                    aria-label="Custom HTTP method"
+                    className="select-input"
+                    style={{ width: 96, height: 32 }}
+                    value={customMethod}
+                    onChange={(e) => setCustomMethod(e.target.value as HttpMethod)}
+                  >
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                    <option value="DELETE">DELETE</option>
+                  </select>
+                  <input
+                    aria-label="Custom proxy path"
+                    className="text-input"
+                    style={{ flex: 1, minWidth: 220, height: 32 }}
+                    value={customPath}
+                    onChange={(e) => setCustomPath(e.target.value)}
+                    placeholder="/v1/customers/cus_42 or /v1/customers/%252e%252e/payouts"
+                  />
+                  <button type="submit" className="act act-quiet" style={{ height: 32 }}>
+                    Send Custom Live Call
+                  </button>
+                </div>
+                {(customMethod === 'POST' || customMethod === 'PUT' || customMethod === 'PATCH') && (
+                  <textarea
+                    aria-label="Custom JSON request body"
+                    className="text-input"
+                    rows={3}
+                    style={{
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 11.5,
+                      padding: '8px 10px',
+                      height: 'auto',
+                    }}
+                    value={customBody}
+                    onChange={(e) => setCustomBody(e.target.value)}
+                    placeholder='{"action": "triage", "ticket": 409}'
+                  />
+                )}
               </form>
             </section>
 
-            {/* Latest Live HTTP Response Inspector */}
+            {/* Latest Live HTTP Response Inspector (Scrubbed Headers + Body matching exact Redactions count!) */}
             {lastCall && (
               <section className="desk-section">
                 <div className="section-bar" style={{ marginBottom: 8 }}>
@@ -1366,9 +1603,26 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                 </div>
                 <div className="code-box">
                   <div className="code-box-head">
-                    <span>Actual HTTP Response Returned by /g/{activeGate.id}</span>
+                    <span>Actual HTTP Response Returned by /g/{activeGate.id} (Headers + Body)</span>
                     <span>Quota {lastCall.quota}</span>
                   </div>
+                  {lastCall.headers && Object.keys(lastCall.headers).length > 0 && (
+                    <pre
+                      className="wire-pre"
+                      style={{
+                        padding: '8px 12px',
+                        borderBottom: '1px solid var(--rule)',
+                        background: 'var(--paper-alt)',
+                        maxHeight: 110,
+                      }}
+                    >
+                      {renderBlackoutText(
+                        Object.entries(lastCall.headers)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join('\n'),
+                      )}
+                    </pre>
+                  )}
                   <pre className="wire-pre" style={{ maxHeight: 260 }}>
                     {renderBlackoutText(lastCall.body)}
                   </pre>

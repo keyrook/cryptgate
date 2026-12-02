@@ -47,6 +47,7 @@ export interface LiveGateTrafficEvent {
   strippedHeaders: string[];
   totalRedactions: number;
   scrubMatches: ScrubMatch[];
+  scrubbedHeaders?: Record<string, string>;
   responsePreview: string;
 }
 
@@ -75,6 +76,7 @@ export interface PublicLiveGateSnapshot {
   expiresAt: number;
   revoked: boolean;
   requireApproval: boolean;
+  sessionApprovedUntil: number | null;
   pendingApprovals: PendingLiveApproval[];
   events: LiveGateTrafficEvent[];
   auditCount: number;
@@ -107,6 +109,7 @@ export interface PersistedLiveGateRecord {
   expiresAt: number;
   revoked: boolean;
   requireApproval: boolean;
+  sessionApprovedUntil?: number | null;
   events: LiveGateTrafficEvent[];
   auditEntries: SignedAuditEntry[];
   auditSeq: number;
@@ -405,6 +408,7 @@ export class LiveGateManager {
       expiresAt: now + ttlMinutes * 60_000,
       revoked: false,
       requireApproval: Boolean(input.requireApproval),
+      sessionApprovedUntil: null,
       events: [],
       auditEntries: [],
       auditSeq: 0,
@@ -489,13 +493,33 @@ export class LiveGateManager {
     };
   }
 
-  decideApproval(gateId: string, ticketId: string, decision: 'approve' | 'deny'): boolean {
+  decideApproval(
+    gateId: string,
+    ticketId: string,
+    decision: 'approve' | 'approve-session' | 'deny',
+    sessionMinutes = 15,
+  ): boolean {
     const rec = this.gates.get(gateId);
     if (!rec) return false;
     const entry = rec.pending.get(ticketId);
     if (!entry) return false;
     clearTimeout(entry.timer);
     rec.pending.delete(ticketId);
+
+    if (decision === 'approve-session') {
+      const clampedMins = Math.max(1, Math.min(60, sessionMinutes));
+      rec.sessionApprovedUntil = Math.min(rec.expiresAt, Date.now() + clampedMins * 60_000);
+      this.persistRecord(rec);
+      entry.resolve('approve');
+      // Also release any other concurrently queued tickets on this gate under the new session clearance
+      for (const [otherId, other] of rec.pending.entries()) {
+        clearTimeout(other.timer);
+        rec.pending.delete(otherId);
+        other.resolve('approve');
+      }
+      return true;
+    }
+
     entry.resolve(decision);
     return true;
   }
@@ -611,8 +635,9 @@ export class LiveGateManager {
     // Strip hostile headers BEFORE approval/dispatch
     const { clean, stripped } = stripHostileClientHeaders(req.headers);
 
-    // Real blocking Human-in-the-Loop approval wait (pauses actual HTTP call!)
-    if (rec.requireApproval) {
+    // Real blocking Human-in-the-Loop approval wait (skipped while 15m session approval is active)
+    const sessionCleared = Boolean(rec.sessionApprovedUntil && rec.sessionApprovedUntil > now);
+    if (rec.requireApproval && !sessionCleared) {
       const ticketId = randomId('tkt');
       const info: PendingLiveApproval = {
         ticketId,
@@ -696,7 +721,9 @@ export class LiveGateManager {
               gateId: rec.id,
               method: req.method,
               canonicalPath: bounds.canonicalPath,
+              injectedHeader: rec.headerName,
               receivedAcceptEncoding: upstreamHeaders['accept-encoding'] ?? null,
+              receivedBodyPreview: req.body ? req.body.slice(0, 240) : null,
               serverSecretInjected: Boolean(rec.secret),
               attemptedLeakEcho: v
                 ? {
@@ -759,6 +786,7 @@ export class LiveGateManager {
       strippedHeaders: stripped,
       totalRedactions,
       scrubMatches: allMatches,
+      scrubbedHeaders: scrubbedH.headers,
       responsePreview: scrubbedB.text.slice(0, 480),
     };
     rec.events = [event, ...rec.events.slice(0, 39)];
@@ -1037,6 +1065,7 @@ export class LiveGateManager {
       expiresAt: rec.expiresAt,
       revoked: rec.revoked,
       requireApproval: rec.requireApproval,
+      sessionApprovedUntil: rec.sessionApprovedUntil ?? null,
       pendingApprovals: Array.from(rec.pending.values()).map((p) => p.info),
       events: [...rec.events],
       auditCount: rec.auditEntries.length,

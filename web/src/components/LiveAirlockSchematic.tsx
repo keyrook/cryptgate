@@ -235,7 +235,7 @@ export function LiveAirlockSchematic({
               y="0"
               width="86"
               height="56"
-              fill={isEarlyBlock ? 'var(--vermilion-soft)' : 'var(--paper)'}
+              fill={isEarlyBlock ? 'var(--vermilion-tint)' : 'var(--paper)'}
               stroke={isEarlyBlock ? 'var(--vermilion)' : 'var(--rule-strong)'}
               strokeWidth="1.2"
             />
@@ -255,7 +255,7 @@ export function LiveAirlockSchematic({
               y="0"
               width="86"
               height="56"
-              fill={isPaused ? 'var(--ochre-soft)' : 'var(--paper)'}
+              fill={isPaused ? 'var(--ochre-tint)' : 'var(--paper)'}
               stroke={isPaused ? 'var(--ochre)' : 'var(--rule-strong)'}
               strokeWidth={isPaused ? '1.8' : '1.2'}
             />

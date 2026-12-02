@@ -333,6 +333,98 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(verified.valid).toBe(true);
   });
 
+  it('persists 15m session approval across Durable Object cold restarts, injects custom x-api-key header, and captures scrubbedHeaders', async () => {
+    const sharedSql = createMockSqliteStorage();
+    const doState: DurableObjectStateLike = { storage: { sql: sharedSql } };
+    const env1 = createMockEnv(doState);
+
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Anthropic Scoped Write Gate',
+          upstreamKind: 'builtin-echo',
+          headerName: 'x-api-key',
+          headerPrefix: '',
+          allowedPaths: ['/v1/messages'],
+          readOnly: false,
+          maxCalls: 5,
+          ttlMinutes: 15,
+          requireApproval: true,
+        }),
+      }),
+      env1,
+    );
+    const created = (await createRes.json()) as { id: string; operatorToken: string };
+
+    // 1. Fire POST with JSON body -> pauses for clearance
+    const pendingPost = worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'triage', ticket: 409 }),
+      }),
+      env1,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const poll = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env1,
+    );
+    const pollJson = (await poll.json()) as { pendingApprovals: Array<{ ticketId: string }> };
+    const ticketId = pollJson.pendingApprovals[0]!.ticketId;
+
+    // 2. Operator stamps 15m Session approval!
+    const approveSession = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/approvals/${ticketId}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': created.operatorToken,
+        },
+        body: JSON.stringify({ decision: 'approve-session' }),
+      }),
+      env1,
+    );
+    expect(approveSession.status).toBe(200);
+    const postRes1 = await pendingPost;
+    expect(postRes1.status).toBe(200);
+    const body1 = await postRes1.text();
+    expect(body1).toContain('"injectedHeader": "x-api-key"');
+    expect(body1).toContain('\\"ticket\\":409');
+
+    // Verify scrubbedHeaders are stored on the event (2 header redactions + 4 body = 6 total)
+    const afterSnapRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env1,
+    );
+    const afterSnap = (await afterSnapRes.json()) as {
+      sessionApprovedUntil: number | null;
+      events: Array<{ scrubbedHeaders?: Record<string, string>; totalRedactions: number }>;
+    };
+    expect(afterSnap.sessionApprovedUntil).toBeGreaterThan(Date.now());
+    expect(afterSnap.events[0]!.totalRedactions).toBe(6);
+    expect(JSON.stringify(afterSnap.events[0]!.scrubbedHeaders)).toContain('[REDACTED:');
+
+    // 3. Cold-restart Durable Object -> 2nd POST completes IMMEDIATELY without blocking!
+    const env2 = createMockEnv(doState);
+    const postRes2 = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'follow-up' }),
+      }),
+      env2,
+    );
+    expect(postRes2.status).toBe(200);
+    expect(postRes2.headers.get('X-CryptGate-Quota')).toBe('2/5');
+  });
+
   it('serves stateless /api/gate signed receipts and static ASSETS fallback', async () => {
     const env = createMockEnv();
     const res = await worker.fetch(
