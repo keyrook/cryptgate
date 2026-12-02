@@ -490,7 +490,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
                   style={{ height: 24, flexShrink: 0 }}
                   onClick={() => onSealInLiveGate(findingToLiveGateSeed(finding))}
                 >
-                  Seal into Live Gate →
+                  Lock in Live Proxy →
                 </button>
               )}
             </div>

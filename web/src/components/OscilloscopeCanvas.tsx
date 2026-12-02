@@ -11,10 +11,10 @@ interface OscilloscopeCanvasProps {
 }
 
 const LABELS: Record<GateVerdict, string> = {
-  ALLOWED: 'SEAL VERIFIED · ZERO PLAINTEXT',
-  BLOCKED: 'INTERCEPTED · GATE CLOSED',
-  PENDING_APPROVAL: 'PAUSED · AWAITING OPERATOR CLEARANCE',
-  REDACTED: 'SCRUBBED · MULTI-ENCODING BLACKOUT',
+  ALLOWED: 'SAFE · API KEY KEPT HIDDEN',
+  BLOCKED: 'ATTACK BLOCKED',
+  PENDING_APPROVAL: 'PAUSED · WAITING FOR YOUR APPROVAL',
+  REDACTED: 'LEAK SCRUBBED · KEY HIDDEN',
 };
 
 export function OscilloscopeCanvas({
@@ -146,9 +146,9 @@ export function OscilloscopeCanvas({
         <span>{traceLabel}</span>
         <span className={`stamp ${standby ? 'ALLOWED' : killSwitch ? 'BLOCKED' : verdict}`}>
           {standby
-            ? 'STANDBY · READY TO MINT'
+            ? 'READY · CREATE A TEMPORARY LINK'
             : killSwitch
-              ? 'STOP-ALL ARMED'
+              ? 'LINK REVOKED · KEY DELETED'
               : LABELS[verdict]}
         </span>
       </div>

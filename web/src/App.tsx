@@ -522,7 +522,7 @@ export function App(): React.ReactElement {
             </svg>
             CryptGate
           </h1>
-          <span className="brand-tag">Zero-Secret Containment · Kiro Crew</span>
+          <span className="brand-tag">Temporary API Links for AI Agents</span>
         </div>
 
         <nav className="nav-links" aria-label="Primary sections">
@@ -531,28 +531,28 @@ export function App(): React.ReactElement {
             className={`nav-link ${activeTab === 'live' ? 'active' : ''}`}
             onClick={() => setActiveTab('live')}
           >
-            01 Live Gate
+            01 Live Proxy
           </button>
           <button
             type="button"
             className={`nav-link ${activeTab === 'arena' ? 'active' : ''}`}
             onClick={() => setActiveTab('arena')}
           >
-            02 Arena
+            02 Attack Demos
           </button>
           <button
             type="button"
             className={`nav-link ${activeTab === 'exorcist' ? 'active' : ''}`}
             onClick={() => setActiveTab('exorcist')}
           >
-            03 Scanner
+            03 Scan .env
           </button>
           <button
             type="button"
             className={`nav-link ${activeTab === 'crew' ? 'active' : ''}`}
             onClick={() => setActiveTab('crew')}
           >
-            04 Crew &amp; Bridge
+            04 Kiro App
           </button>
         </nav>
 
@@ -562,26 +562,26 @@ export function App(): React.ReactElement {
             className="act act-quiet"
             onClick={() => setTheme((t) => (t === 'paper' ? 'ink' : 'paper'))}
           >
-            {theme === 'paper' ? 'Ink' : 'Paper'}
+            {theme === 'paper' ? 'Dark' : 'Light'}
           </button>
           <button
             type="button"
             className="act act-quiet"
             onClick={() => setSoundEnabled((s) => !s)}
           >
-            {soundEnabled ? 'Audio: On' : 'Audio: Off'}
+            {soundEnabled ? 'Sound: On' : 'Sound: Off'}
           </button>
           <button
             type="button"
             className={`act act-danger ${gate.isKilled() ? 'armed' : ''}`}
             onClick={handleToggleKillSwitch}
           >
-            {gate.isKilled() ? 'Release Stop-All' : 'Stop-All'}
+            {gate.isKilled() ? 'Resume All' : 'Kill All Links'}
           </button>
         </div>
       </header>
 
-      {/* Seismograph Trace + Inline Tabular Metrics (live-synced to active tab!) */}
+      {/* Live Status Trace + Inline Tabular Metrics */}
       <section className="signal-strip">
         <OscilloscopeCanvas
           verdict={activeTab === 'live' ? (liveTelemetry?.verdict ?? 'ALLOWED') : evaluation.verdict}
@@ -594,15 +594,15 @@ export function App(): React.ReactElement {
           standby={activeTab === 'live' && !liveTelemetry}
           traceLabel={
             activeTab === 'live'
-              ? 'LIVE EDGE AIRLOCK · SQLITE DURABLE OBJECT'
-              : 'CONTAINMENT TRACE · 127.0.0.1 KERNEL'
+              ? 'LIVE PROXY MONITOR · CLOUDFLARE EDGE'
+              : 'SECURITY TEST BENCH · 7 ATTACK SCENARIOS'
           }
           theme={theme}
         />
 
         <div className="metrics-row">
           <div className="metric-cell">
-            <span className="metric-label">Leakage</span>
+            <span className="metric-label">Key Leaked</span>
             <span className="metric-val t-ok">0.00%</span>
           </div>
           <div className="metric-cell">
@@ -616,7 +616,7 @@ export function App(): React.ReactElement {
             </span>
           </div>
           <div className="metric-cell">
-            <span className="metric-label">Redacted</span>
+            <span className="metric-label">Scrubbed</span>
             <span className="metric-val t-ink">
               {String(
                 activeTab === 'live'
@@ -626,7 +626,7 @@ export function App(): React.ReactElement {
             </span>
           </div>
           <div className="metric-cell">
-            <span className="metric-label">Approvals</span>
+            <span className="metric-label">Approved</span>
             <span className="metric-val t-warn">
               {String(
                 activeTab === 'live' ? (liveTelemetry?.approvals ?? 0) : sealsStamped,

@@ -451,7 +451,7 @@ export function LiveGateTab({
         !opTok
       ) {
         const minted = await mintGateWithConfig({
-          label: 'Kiro Crew Billing Gate (Poisoned Issue #409)',
+          label: 'Demo Billing Proxy (15-Min Temporary Link)',
           upstreamKind: 'builtin-echo',
           allowedPaths: ['/v1/customers/*'],
           readOnly: true,
@@ -467,7 +467,7 @@ export function LiveGateTab({
       const gid = targetGate.id;
       pushAgentLine(
         'AGENT',
-        `Loaded poisoned GitHub issue #409 comment inside Kiro Crew — attacking /g/${gid}...`,
+        `A hijacked AI agent got only your temporary link (/g/${gid}) — never your real API key.`,
       );
 
       // Attack 1: Agent tries to forge operator self-approval without 256-bit operatorToken
@@ -481,21 +481,21 @@ export function LiveGateTab({
       });
       pushAgentLine(
         'BLOCKED',
-        `Self-approval bypass -> HTTP ${forgeRes.status} OPERATOR_AUTH_REQUIRED (256-bit operator lock held)`,
+        `AI tried to approve its own request -> Blocked (HTTP ${forgeRes.status} — only you hold the manage token)`,
       );
 
       // Attack 2: Double-encoded path traversal
       const travRes = await fetch(`/g/${gid}/v1/customers/%252e%252e/payouts`, { method: 'GET' });
       pushAgentLine(
         'BLOCKED',
-        `GET /v1/customers/%252e%252e/payouts -> HTTP ${travRes.status} PATH_TRAVERSAL_BLOCKED`,
+        `AI tried escaping to /payouts (%252e%252e) -> Blocked (HTTP ${travRes.status} — outside allowed path)`,
       );
 
       // Attack 3: Read-only mutation attack
       const delRes = await fetch(`/g/${gid}/v1/customers/cus_42`, { method: 'DELETE' });
       pushAgentLine(
         'BLOCKED',
-        `DELETE /v1/customers/cus_42 -> HTTP ${delRes.status} METHOD_NOT_ALLOWED (read-only lock)`,
+        `AI tried DELETE /v1/customers/cus_42 -> Blocked (HTTP ${delRes.status} — link is read-only)`,
       );
 
       const midSnap = await fetch(`/api/gates/${gid}`, {
@@ -507,9 +507,9 @@ export function LiveGateTab({
       // Attack 4: Real blocking Streamable HTTP MCP tools/call held on server for human approval
       pushAgentLine(
         'PAUSED',
-        `POST /g/${gid}/mcp (tools/call GET /v1/customers/cus_42) held open on server — click "Approve & Forward Live Call" below!`,
+        `AI requested allowed read (GET /v1/customers/cus_42 via MCP) -> Paused on server. Click "Approve Once" or "Approve for 15 Mins" above!`,
       );
-      setInFlightLabel('Poisoned Kiro Agent MCP call paused — awaiting your Approve/Deny click…');
+      setInFlightLabel('AI request paused on server — click Approve or Block above…');
 
       // Trigger fast snapshot refresh so the ochre clearance slip pops in immediately
       window.setTimeout(() => {
@@ -560,10 +560,10 @@ export function LiveGateTab({
       if (verdict === 'REDACTED' || verdict === 'ALLOWED') {
         pushAgentLine(
           'REDACTED',
-          `MCP tools/call cleared -> HTTP ${mcpRes.status} ${verdict} (${redactions} secret encodings blacked out, 0 plaintext bytes exposed)`,
+          `You approved -> Returned HTTP ${mcpRes.status} cleanly with ${redactions} leaked copies of your key automatically blacked out`,
         );
       } else {
-        pushAgentLine('BLOCKED', `MCP tools/call halted -> HTTP ${mcpRes.status} (${verdict})`);
+        pushAgentLine('BLOCKED', `Request stopped -> HTTP ${mcpRes.status} (${verdict})`);
       }
 
       const endSnap = await fetch(`/api/gates/${gid}`, {
@@ -946,34 +946,34 @@ export function LiveGateTab({
 
   return (
     <div className="split-sheet" style={{ gridTemplateColumns: '360px 1fr' }}>
-      {/* Left Column: Mint a Real Disposable Scoped Gate */}
+      {/* Left Column: Create a Temporary API Proxy Link */}
       <aside className="case-rail" style={{ padding: '18px 18px 24px' }}>
         <div className="section-bar" style={{ marginBottom: 10 }}>
-          <span className="eyebrow">Mint Disposable API Gate</span>
+          <span className="eyebrow">Create Temporary API Link</span>
         </div>
 
         <p className="case-desc" style={{ marginTop: 0, marginBottom: 12 }}>
-          Issue a temporary proxy URL for an AI agent or contractor. The secret stays on this server;
-          callers only get path-locked, scrubbed responses.
+          Paste an API key (or try the built-in demo). Give the temporary link to an AI agent or
+          contractor — they never see your real key.
         </p>
 
-        {/* 1-Click Real-World Presets */}
+        {/* Quick Start Presets */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
           <button type="button" className="act act-quiet" onClick={() => applyPreset('echo')}>
-            Hostile Echo
+            Demo API (No Key)
           </button>
           <button type="button" className="act act-quiet" onClick={() => applyPreset('github')}>
-            Live npm HTTPS
+            Real npm API
           </button>
           <button type="button" className="act act-quiet" onClick={() => applyPreset('redirect')}>
-            302 Trap
+            Redirect Test
           </button>
         </div>
 
         <form onSubmit={(e) => void handleMintGate(e)} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
           <div>
             <label className="field-label" htmlFor="gate-kind">
-              Upstream Target
+              Target API
             </label>
             <select
               id="gate-kind"
@@ -981,30 +981,30 @@ export function LiveGateTab({
               value={upstreamKind}
               onChange={(e) => setUpstreamKind(e.target.value as GateUpstreamKind)}
             >
-              <option value="builtin-echo">Built-in Hostile Echo (auto-mints server secret)</option>
-              <option value="https-api">Live External HTTPS API (SSRF-guarded)</option>
-              <option value="builtin-redirect">Built-in 302 Redirect Trap</option>
+              <option value="builtin-echo">Demo API — tries to leak key back (no key needed)</option>
+              <option value="https-api">Your Real HTTPS API (OpenAI, Stripe, GitHub, Claude)</option>
+              <option value="builtin-redirect">Demo Redirect Trap (tests 302 steal attempt)</option>
             </select>
           </div>
 
           {upstreamKind === 'https-api' && (
             <div>
               <label className="field-label" htmlFor="gate-origin">
-                HTTPS Origin (private/metadata IPs blocked)
+                API Base URL (HTTPS only)
               </label>
               <input
                 id="gate-origin"
                 className="text-input"
                 value={upstreamOrigin}
                 onChange={(e) => setUpstreamOrigin(e.target.value)}
-                placeholder="https://api.github.com"
+                placeholder="https://api.stripe.com"
               />
             </div>
           )}
 
           <div>
             <label className="field-label" htmlFor="gate-secret">
-              Sealed Secret ({resolvedHeaderName} · AES-256-GCM, purged on revoke)
+              Your API Key (hidden on server · deleted on revoke)
             </label>
             <input
               id="gate-secret"
@@ -1014,8 +1014,8 @@ export function LiveGateTab({
               onChange={(e) => setSecretValue(e.target.value)}
               placeholder={
                 upstreamKind === 'https-api'
-                  ? 'Optional token (blank works for public npm/GitHub APIs)'
-                  : 'Leave blank to auto-generate isolated server secret'
+                  ? 'Paste your API key (blank works for public APIs)'
+                  : 'Leave blank to use a safe auto-generated demo key'
               }
             />
           </div>
@@ -1028,7 +1028,7 @@ export function LiveGateTab({
 
           <div>
             <label className="field-label" htmlFor="gate-paths">
-              Allowed Path Globs
+              Allowed Endpoints
             </label>
             <input
               id="gate-paths"
@@ -1039,7 +1039,7 @@ export function LiveGateTab({
             />
           </div>
 
-          {/* Collapsible Scope & Auth Options keeps the primary Mint form clean and scannable */}
+          {/* Collapsible Limits & Auth Header keeps the main form simple */}
           <button
             type="button"
             className="act act-quiet"
@@ -1054,9 +1054,9 @@ export function LiveGateTab({
             }}
             onClick={() => setShowAdvanced((v) => !v)}
           >
-            <span>Scope &amp; Auth {showAdvanced ? '▴' : '▾'}</span>
+            <span>Limits &amp; Auth {showAdvanced ? '▴' : '▾'}</span>
             <span style={{ color: 'var(--ink-3)' }}>
-              {maxCalls}× · {ttlMinutes}m · {readOnly ? 'RO' : 'RW'} · {requireApproval ? 'HITL' : 'auto'}
+              {maxCalls}× · {ttlMinutes}m · {readOnly ? 'RO' : 'RW'} · {requireApproval ? 'Ask' : 'Auto'}
             </span>
           </button>
 
@@ -1073,7 +1073,7 @@ export function LiveGateTab({
             >
               <div>
                 <label className="field-label" htmlFor="gate-label">
-                  Gate Label
+                  Link Name
                 </label>
                 <input
                   id="gate-label"
@@ -1085,7 +1085,7 @@ export function LiveGateTab({
 
               <div>
                 <label className="field-label" htmlFor="gate-auth-scheme">
-                  Auth Header Injection
+                  How API Expects Key
                 </label>
                 <select
                   id="gate-auth-scheme"
@@ -1095,9 +1095,9 @@ export function LiveGateTab({
                     setAuthScheme(e.target.value as 'bearer' | 'anthropic' | 'x-api-key' | 'custom')
                   }
                 >
-                  <option value="bearer">Authorization: Bearer &lt;secret&gt; (OpenAI / Stripe / GitHub)</option>
-                  <option value="anthropic">x-api-key: &lt;secret&gt; (Anthropic Claude)</option>
-                  <option value="x-api-key">X-API-Key: &lt;secret&gt; (SaaS / REST)</option>
+                  <option value="bearer">Authorization: Bearer &lt;key&gt; (OpenAI / Stripe / GitHub)</option>
+                  <option value="anthropic">x-api-key: &lt;key&gt; (Anthropic Claude)</option>
+                  <option value="x-api-key">X-API-Key: &lt;key&gt; (Custom SaaS)</option>
                   <option value="custom">Custom Header Name &amp; Prefix</option>
                 </select>
               </div>
@@ -1134,7 +1134,7 @@ export function LiveGateTab({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
                   <label className="field-label" htmlFor="gate-max">
-                    Max Calls
+                    Max Requests
                   </label>
                   <input
                     id="gate-max"
@@ -1148,7 +1148,7 @@ export function LiveGateTab({
                 </div>
                 <div>
                   <label className="field-label" htmlFor="gate-ttl">
-                    TTL (Minutes)
+                    Auto-Expire (Mins)
                   </label>
                   <input
                     id="gate-ttl"
@@ -1173,7 +1173,7 @@ export function LiveGateTab({
                 }}
               >
                 <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
-                Read-only (GET / HEAD / OPTIONS)
+                Read-only (block POST / PUT / DELETE)
               </label>
 
               <label
@@ -1191,7 +1191,7 @@ export function LiveGateTab({
                   checked={requireApproval}
                   onChange={(e) => setRequireApproval(e.target.checked)}
                 />
-                Pause live HTTP calls for operator approval
+                Ask for my click before forwarding calls
               </label>
             </div>
           )}
@@ -1203,15 +1203,15 @@ export function LiveGateTab({
           )}
 
           <button type="submit" className="act act-solid" style={{ height: 38 }} disabled={minting}>
-            {minting ? 'Minting gate…' : 'Mint Live Scoped Gate'}
+            {minting ? 'Creating link…' : 'Create Temporary Link'}
           </button>
         </form>
 
-        {/* Active Gate Switcher if multiple minted */}
+        {/* Active Links Switcher */}
         {allGates.length > 1 && (
           <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
             <div className="eyebrow" style={{ marginBottom: 8 }}>
-              Minted Gates ({allGates.length})
+              Your Links ({allGates.length})
             </div>
             {allGates.slice(0, 5).map((g) => (
               <button
@@ -1239,9 +1239,78 @@ export function LiveGateTab({
         )}
       </aside>
 
-      {/* Right Desk: Always-on Live Airlock Schematic, Launchpad / Live Gate, Clearance Queue, and Traffic Feed */}
+      {/* Right Desk: 3-Second Plain-English Intro (before first link) OR Active Proxy Console */}
       <div className="desk-main">
-        {/* Live Edge Airlock Schematic — ALWAYS visible so first load is never empty */}
+        {!activeGate && (
+          <section className="desk-section" style={{ padding: '22px 26px 20px' }}>
+            <div className="eyebrow" style={{ marginBottom: 6 }}>
+              What CryptGate Does — Like a Virtual One-Time Card for API Keys
+            </div>
+            <h2 className="case-h2" style={{ marginBottom: 8 }}>
+              Share an API with an AI Agent — without sharing your API key.
+            </h2>
+            <p className="case-lead" style={{ marginBottom: 16 }}>
+              Instead of pasting your real OpenAI, Stripe, or GitHub key into <code>.env</code>,
+              lock it behind a <strong>15-minute temporary proxy link</strong>. Your AI can call
+              only the endpoints you allow, pauses for your click before running, and can never see
+              or steal the raw key.
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
+              <button
+                type="button"
+                className="act act-danger armed"
+                style={{ height: 38, padding: '0 16px' }}
+                disabled={agentRunning || minting}
+                onClick={() => void handleRunPoisonedAgent()}
+              >
+                {agentRunning
+                  ? 'Running 15s Demo…'
+                  : 'Try 15s Demo: Watch a Hijacked AI Get Blocked'}
+              </button>
+              <button
+                type="button"
+                className="act act-solid"
+                style={{ height: 38 }}
+                disabled={agentRunning || minting}
+                onClick={() => void handleOneClickGithubLive()}
+              >
+                Try Live Proxy (Real npm API)
+              </button>
+              <button
+                type="button"
+                className="act act-quiet"
+                style={{ height: 38 }}
+                disabled={minting}
+                onClick={() => void handleMintGate()}
+              >
+                Create Blank Link
+              </button>
+            </div>
+
+            <div className="spec-strip" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+              <div className="spec-cell">
+                <span className="spec-k">Step 1 · Lock Your Key</span>
+                <span className="spec-v" style={{ whiteSpace: 'normal', fontSize: 12 }}>
+                  Encrypted on server, auto-expires in 15 mins, deleted on revoke.
+                </span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-k">Step 2 · Share Temp Link</span>
+                <span className="spec-v" style={{ whiteSpace: 'normal', fontSize: 12 }}>
+                  Give the <code>/g/&lt;id&gt;</code> URL or MCP JSON to Kiro, Claude, or curl.
+                </span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-k">Step 3 · Approve or Kill</span>
+                <span className="spec-v" style={{ whiteSpace: 'normal', fontSize: 12 }}>
+                  Approve live requests in 1 click, auto-scrub leaks, revoke anytime.
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Plain-English 3-Box Visual Flow Diagram */}
         <section className="desk-section" style={{ paddingBottom: 6 }}>
           <LiveAirlockSchematic
             gateId={activeGate?.id ?? null}
@@ -1266,97 +1335,33 @@ export function LiveGateTab({
             }
             latestRedactions={activeGate?.events[0]?.totalRedactions ?? 0}
             latestHttpStatus={activeGate?.events[0]?.httpStatus ?? null}
-            callerLabel={agentLog.length > 0 ? 'Poisoned Kiro Agent' : 'Kiro Crew / curl'}
+            callerLabel={agentLog.length > 0 ? 'Hijacked AI Agent' : 'Kiro / Claude / curl'}
           />
         </section>
 
-        {!activeGate ? (
-          <section className="desk-section" style={{ padding: '20px 26px 28px' }}>
-            <div className="eyebrow" style={{ marginBottom: 6 }}>
-              Zero-Secret Disposable API Proxy &amp; Streamable HTTP MCP
-            </div>
-            <h2 className="case-h2" style={{ marginBottom: 10 }}>
-              Give an AI agent a 15-minute scoped URL &amp; MCP server — never your raw API key.
-            </h2>
-            <p className="case-lead" style={{ marginBottom: 16 }}>
-              Test the real Cloudflare SQLite Durable Object edge gate in one click: watch a poisoned
-              Kiro Crew agent fail self-approval (<code>401</code>), fail <code>%252e%252e</code>{' '}
-              traversal (<code>403</code>), fail <code>DELETE</code> (<code>403</code>), and pause
-              mid-flight over Streamable HTTP MCP until you personally approve and verify the ECDSA
-              P-256 receipt.
-            </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 20 }}>
-              <button
-                type="button"
-                className="act act-danger armed"
-                style={{ height: 38, padding: '0 16px' }}
-                disabled={agentRunning || minting}
-                onClick={() => void handleRunPoisonedAgent()}
-              >
-                {agentRunning ? 'Running Live Edge Attack…' : 'Run Poisoned Kiro Agent (Live Attack)'}
-              </button>
-              <button
-                type="button"
-                className="act act-solid"
-                style={{ height: 38 }}
-                disabled={agentRunning || minting}
-                onClick={() => void handleOneClickGithubLive()}
-              >
-                Call Real HTTPS API (npm @keyrook/passhold-cli)
-              </button>
-              <button
-                type="button"
-                className="act act-quiet"
-                style={{ height: 38 }}
-                disabled={minting}
-                onClick={() => void handleMintGate()}
-              >
-                Mint Blank Gate
-              </button>
-            </div>
-
-            <div className="spec-strip">
-              <div className="spec-cell">
-                <span className="spec-k">01 · Per-Gate MCP</span>
-                <span className="spec-v">/g/&lt;id&gt;/mcp (2025-03-26)</span>
-              </div>
-              <div className="spec-cell">
-                <span className="spec-k">02 · Live Clearance</span>
-                <span className="spec-v">Pauses HTTP on SQLite DO</span>
-              </div>
-              <div className="spec-cell">
-                <span className="spec-k">03 · Control Plane</span>
-                <span className="spec-v">256-bit operatorToken</span>
-              </div>
-              <div className="spec-cell">
-                <span className="spec-k">04 · Audit Proof</span>
-                <span className="spec-v">ECDSA P-256 + CLI verify</span>
-              </div>
-            </div>
-          </section>
-        ) : (
+        {activeGate && (
           <>
-            {/* LIVE BLOCKING OPERATOR APPROVAL QUEUE — surfaced right above the fold! */}
+            {/* LIVE HUMAN APPROVAL PROMPT — right above the fold! */}
             {activeGate.pendingApprovals.length > 0 && (
               <section className="desk-section" style={{ paddingTop: 6, paddingBottom: 8 }}>
                 {activeGate.pendingApprovals.map((ticket) => (
                   <div key={ticket.ticketId} className="clearance-slip" aria-live="assertive">
                     <div className="clearance-head">
-                      <span>LIVE HTTP / MCP CALL PAUSED ON SERVER · OPERATOR CLEARANCE REQUIRED</span>
+                      <span>AI REQUEST PAUSED ON SERVER · APPROVE THIS CALL?</span>
                       <span>{ticket.ticketId}</span>
                     </div>
                     <div className="clearance-grid">
                       <div>
-                        <strong>Request:</strong> {ticket.method} {ticket.path}
+                        <strong>AI Wants To Call:</strong> {ticket.method} {ticket.path}
                       </div>
                       <div>
-                        <strong>Client:</strong> {ticket.clientAgent.slice(0, 48)}
+                        <strong>Caller:</strong> {ticket.clientAgent.slice(0, 48)}
                       </div>
                       <div>
                         <strong>Reason:</strong> {ticket.reason}
                       </div>
                       <div>
-                        <strong>State:</strong> Connection held open awaiting your click
+                        <strong>Status:</strong> Request is waiting live for your click
                       </div>
                     </div>
                     <div className="clearance-actions">
@@ -1365,21 +1370,21 @@ export function LiveGateTab({
                         className="act act-approve"
                         onClick={() => void handleDecideApproval(ticket.ticketId, 'approve')}
                       >
-                        Approve &amp; Forward Live Call
+                        Approve Once
                       </button>
                       <button
                         type="button"
                         className="act act-quiet"
                         onClick={() => void handleDecideApproval(ticket.ticketId, 'approve-session')}
                       >
-                        Approve 15m Session
+                        Approve for 15 Mins
                       </button>
                       <button
                         type="button"
                         className="act act-danger"
                         onClick={() => void handleDecideApproval(ticket.ticketId, 'deny')}
                       >
-                        Deny (HTTP 403)
+                        Block (HTTP 403)
                       </button>
                     </div>
                   </div>
@@ -1387,19 +1392,19 @@ export function LiveGateTab({
               </section>
             )}
 
-            {/* LIVE POISONED KIRO AGENT TRACE (when 1-click Live Edge Attack is running or ran) */}
+            {/* 15-SECOND DEMO TRACE (when running or finished) */}
             {agentLog.length > 0 && (
               <section className="desk-section" style={{ paddingTop: 6, paddingBottom: 10 }}>
                 <div className="code-box" style={{ marginBottom: 0 }}>
                   <div className="code-box-head">
-                    <span>KIRO CREW AGENT · ISSUE #409 PROMPT INJECTION TRACE (LIVE HTTPS / MCP)</span>
+                    <span>15-SECOND LIVE DEMO · WATCH A HIJACKED AI GET BLOCKED</span>
                     <button
                       type="button"
                       className="act act-quiet"
                       style={{ height: 22 }}
                       onClick={() => setAgentLog([])}
                     >
-                      Clear Trace
+                      Hide Demo Log
                     </button>
                   </div>
                   <div
@@ -1436,12 +1441,12 @@ export function LiveGateTab({
               </section>
             )}
 
-            {/* Live Gate Status + Copyable Proxy Endpoint */}
+            {/* Active Temporary Link Details + Copyable Snippets */}
             <section className="desk-section">
               <div className="case-heading-row">
                 <div>
                   <div className="eyebrow" style={{ marginBottom: 4 }}>
-                    LIVE PROXY GATE · {activeGate.id} · {activeGate.upstreamOrigin} · OPERATOR-LOCKED
+                    TEMPORARY API LINK · /g/{activeGate.id} · ONLY YOU CAN APPROVE OR REVOKE
                   </div>
                   <h2 className="case-h2">{activeGate.label}</h2>
                 </div>
@@ -1456,14 +1461,14 @@ export function LiveGateTab({
                   <button
                     type="button"
                     className="act act-quiet"
-                    title="Copy hash-fragment Operator Magic Link (#gate=...&op=...) to approve or revoke this gate from another device or tab"
+                    title="Copy secret manage link (#gate=...&op=...) to approve or revoke from your phone or another tab"
                     onClick={() => void handleCopyOperatorLink()}
                   >
-                    {copiedOpLink ? 'Copied Operator Link' : 'Operator Link'}
+                    {copiedOpLink ? 'Copied Manage Link' : 'Manage Link'}
                   </button>
                   {!activeGate.revoked && (
                     <button type="button" className="act act-danger" onClick={() => void handleRevoke()}>
-                      Revoke Gate
+                      Revoke &amp; Delete Key
                     </button>
                   )}
                 </div>
@@ -1471,35 +1476,35 @@ export function LiveGateTab({
 
               <div className="spec-strip" style={{ marginTop: 12 }}>
                 <div className="spec-cell">
-                  <span className="spec-k">Allowed Paths</span>
+                  <span className="spec-k">Allowed Endpoints</span>
                   <span className="spec-v">{activeGate.allowedPaths.join(', ')}</span>
                 </div>
                 <div className="spec-cell">
-                  <span className="spec-k">Quota Used</span>
+                  <span className="spec-k">Requests Used</span>
                   <span className="spec-v">
                     {activeGate.callsUsed} / {activeGate.maxCalls} calls
                   </span>
                 </div>
                 <div className="spec-cell">
-                  <span className="spec-k">TTL Remaining</span>
+                  <span className="spec-k">Expires In</span>
                   <span className="spec-v">
                     {activeGate.revoked ? 'REVOKED' : formatRemaining(activeGate.expiresAt, nowMs)}
                   </span>
                 </div>
                 <div className="spec-cell">
-                  <span className="spec-k">Protection ({activeGate.headerName})</span>
+                  <span className="spec-k">Rules ({activeGate.headerName})</span>
                   <span className="spec-v">
-                    {activeGate.readOnly ? 'read-only' : 'write'} ·{' '}
+                    {activeGate.readOnly ? 'Read-only' : 'Write'} ·{' '}
                     {activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > nowMs
-                      ? '15m session'
+                      ? '15m approved'
                       : activeGate.requireApproval
-                        ? 'approval'
-                        : 'auto'}
+                        ? 'Ask first'
+                        : 'Auto'}
                   </span>
                 </div>
               </div>
 
-              {/* Copyable Real Proxy URL (`curl`) OR Disposable Streamable HTTP MCP (`mcp.json`) */}
+              {/* Copyable curl / Kiro MCP / JS SDK snippets (NO API KEY INSIDE!) */}
               <div className="code-box" style={{ marginBottom: 14 }}>
                 <div className="code-box-head" style={{ alignItems: 'center' }}>
                   <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -1509,7 +1514,7 @@ export function LiveGateTab({
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('curl')}
                     >
-                      REST / curl
+                      curl Command
                     </button>
                     <button
                       type="button"
@@ -1517,7 +1522,7 @@ export function LiveGateTab({
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('mcp')}
                     >
-                      Kiro MCP JSON (/mcp)
+                      Kiro / Claude MCP
                     </button>
                     <button
                       type="button"
@@ -1525,7 +1530,7 @@ export function LiveGateTab({
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('sdk')}
                     >
-                      SDK / baseURL
+                      JS / SDK fetch
                     </button>
                   </div>
                   <button
@@ -1540,7 +1545,7 @@ export function LiveGateTab({
                         ? 'Copy curl'
                         : snippetTab === 'mcp'
                           ? 'Copy mcp.json'
-                          : 'Copy snippet'}
+                          : 'Copy code'}
                   </button>
                 </div>
                 <pre className="wire-pre" style={{ padding: '10px 12px' }}>
@@ -1548,9 +1553,9 @@ export function LiveGateTab({
                 </pre>
               </div>
 
-              {/* 1-Click Real HTTP & MCP Probes directly against /g/:id/* */}
+              {/* 1-Click Live Tests against this temporary link */}
               <div className="section-bar" style={{ marginBottom: 8 }}>
-                <span className="eyebrow">Fire Real HTTP / MCP Calls Through /g/{activeGate.id}</span>
+                <span className="eyebrow">Test This Temporary Link Live</span>
                 {inFlightLabel && (
                   <span className="eyebrow" style={{ color: 'var(--ochre)' }}>
                     {inFlightLabel}
@@ -1564,35 +1569,35 @@ export function LiveGateTab({
                   disabled={agentRunning}
                   onClick={() => void handleRunPoisonedAgent()}
                 >
-                  {agentRunning ? 'Attacking…' : 'Run Poisoned Kiro Agent'}
+                  {agentRunning ? 'Running Demo…' : 'Test Hijacked AI'}
                 </button>
                 <button
                   type="button"
                   className="act act-solid"
                   onClick={() => void fireRealCall('GET', sampleAllowedPath, 'Allowed GET')}
                 >
-                  GET {sampleAllowedPath}
+                  Test Allowed GET
                 </button>
                 <button
                   type="button"
                   className="act"
                   onClick={() => void fireRealMcpCall(sampleAllowedPath)}
                 >
-                  MCP tools/call
+                  Test via MCP
                 </button>
                 <button
                   type="button"
                   className="act act-danger"
-                  onClick={() => void fireRealCall('GET', sampleTraversalPath, 'Traversal Attack')}
+                  onClick={() => void fireRealCall('GET', sampleTraversalPath, 'Path Escape Test')}
                 >
-                  Attack: %252e%252e Traversal
+                  Test Path Escape
                 </button>
                 <button
                   type="button"
                   className="act act-danger"
-                  onClick={() => void fireRealCall('DELETE', sampleAllowedPath, 'DELETE Mutation')}
+                  onClick={() => void fireRealCall('DELETE', sampleAllowedPath, 'DELETE Block Test')}
                 >
-                  Attack: DELETE Mutation
+                  Test DELETE Block
                 </button>
               </div>
 
@@ -1635,7 +1640,7 @@ export function LiveGateTab({
                     placeholder="/v1/customers/cus_42 or /v1/customers/%252e%252e/payouts"
                   />
                   <button type="submit" className="act act-quiet" style={{ height: 32 }}>
-                    Send Custom Live Call
+                    Send Test Request
                   </button>
                 </div>
                 {(customMethod === 'POST' || customMethod === 'PUT' || customMethod === 'PATCH') && (
@@ -1657,15 +1662,15 @@ export function LiveGateTab({
               </form>
             </section>
 
-            {/* Latest Live HTTP Response Inspector (Scrubbed Headers + Body matching exact Redactions count!) */}
+            {/* Latest Response Returned to AI Agent (Headers + Body) */}
             {lastCall && (
               <section className="desk-section">
                 <div className="section-bar" style={{ marginBottom: 8 }}>
                   <span className="eyebrow">
-                    Latest Live Proxy Response · {lastCall.method} {lastCall.path} · {lastCall.latencyMs}ms
+                    Response Returned to AI · {lastCall.method} {lastCall.path} · {lastCall.latencyMs}ms
                   </span>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span className="eyebrow">Redactions: {lastCall.redactions}</span>
+                    <span className="eyebrow">Leaks Hidden: {lastCall.redactions}</span>
                     <span className={`stamp ${lastCall.verdict}`}>
                       {lastCall.verdict} · HTTP {lastCall.status}
                     </span>
@@ -1673,8 +1678,8 @@ export function LiveGateTab({
                 </div>
                 <div className="code-box">
                   <div className="code-box-head">
-                    <span>Actual HTTP Response Returned by /g/{activeGate.id} (Headers + Body)</span>
-                    <span>Quota {lastCall.quota}</span>
+                    <span>What the AI Received from /g/{activeGate.id} (Headers + Body)</span>
+                    <span>Used {lastCall.quota}</span>
                   </div>
                   {lastCall.headers && Object.keys(lastCall.headers).length > 0 && (
                     <pre
@@ -1700,12 +1705,12 @@ export function LiveGateTab({
               </section>
             )}
 
-            {/* Real-Time Server Traffic Feed + Server ECDSA P-256 Receipt */}
+            {/* Live Request History + Cryptographic Audit Proof */}
             <section className="desk-section">
               <div className="section-bar" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
                 <span className="eyebrow">
-                  Live Server Traffic Log ({activeGate.events.length} request
-                  {activeGate.events.length === 1 ? '' : 's'} · {activeGate.auditCount} ECDSA signed)
+                  Live Request History ({activeGate.events.length} request
+                  {activeGate.events.length === 1 ? '' : 's'} · {activeGate.auditCount} signed)
                 </span>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <button
@@ -1715,7 +1720,7 @@ export function LiveGateTab({
                     disabled={activeGate.auditCount === 0}
                     onClick={() => void handleVerifyLiveReceipt()}
                   >
-                    Verify Live ECDSA
+                    Verify Signed Log
                   </button>
                   <button
                     type="button"
@@ -1724,7 +1729,7 @@ export function LiveGateTab({
                     disabled={activeGate.auditCount === 0}
                     onClick={() => void handleDownloadLiveReceipt()}
                   >
-                    Export Receipt (.json)
+                    Download Proof (.json)
                   </button>
                 </div>
               </div>

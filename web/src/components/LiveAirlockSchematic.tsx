@@ -16,9 +16,8 @@ export interface LiveAirlockSchematicProps {
 }
 
 /**
- * Compact, real-time SVG Airlock Schematic for `01 Live Gate`.
- * Updates live as real HTTP / Streamable HTTP MCP calls pass through `/g/:id/*`,
- * pause on Cloudflare Durable Object for human approval, or get blocked/scrubbed.
+ * Plain-English 3-step live diagram showing how CryptGate hides your API key
+ * between an AI agent (Kiro / Claude / curl) and the real upstream API.
  */
 export function LiveAirlockSchematic({
   gateId,
@@ -55,24 +54,29 @@ export function LiveAirlockSchematic({
           : 'var(--ink-3)';
 
   const statusText = revoked
-    ? 'GATE REVOKED · HTTP 410 LOCKED'
+    ? 'LINK REVOKED · API KEY DELETED'
     : isPaused
-      ? 'LIVE WIRE PAUSED · AWAITING OPERATOR CLEARANCE'
+      ? 'PAUSED · CLICK APPROVE BELOW TO CONTINUE'
       : isBlocked
-        ? `INTERCEPTED · HTTP ${latestHttpStatus ?? 403} ${latestReason}`
+        ? `BLOCKED · HTTP ${latestHttpStatus ?? 403} ${latestReason}`
         : isRedacted
-          ? `BLACKOUT COMPLETE · ${latestRedactions} ENCODINGS SCRUBBED`
+          ? `KEY HIDDEN · ${latestRedactions} LEAKS AUTOMATICALLY SCRUBBED`
           : isAllowed
-            ? `ZERO-SECRET DELIVERED · HTTP ${latestHttpStatus ?? 200}`
-            : 'AIRLOCK ARMED · READY TO MINT OR RUN LIVE ATTACK';
+            ? `SAFE RESPONSE · HTTP ${latestHttpStatus ?? 200}`
+            : 'READY · TRY THE 15s DEMO OR CREATE A LINK';
 
-  const shortOrigin = upstreamOrigin.replace(/^https?:\/\//, '').slice(0, 24);
-  const shortGate = gateId ? `/g/${gateId}` : '/g/<disposable-id>';
+  const friendlyUpstream =
+    upstreamOrigin === 'self://builtin-echo'
+      ? 'Demo Leak API'
+      : upstreamOrigin === 'self://builtin-redirect'
+        ? 'Demo 302 Trap API'
+        : upstreamOrigin.replace(/^https?:\/\//, '').slice(0, 24);
+  const shortGate = gateId ? `/g/${gateId}` : '/g/<temp-id>';
 
   return (
     <div className="airlock-card" style={{ marginBottom: 14 }}>
       <div className="airlock-head">
-        <span className="eyebrow">Live Edge Airlock Schematic · {shortGate}</span>
+        <span className="eyebrow">How Your API Key Stays Hidden · {shortGate}</span>
         <span className="airlock-caption" style={{ color: accent }}>
           {statusText}
         </span>
@@ -82,7 +86,7 @@ export function LiveAirlockSchematic({
         className="airlock-svg"
         viewBox="0 0 880 162"
         role="img"
-        aria-label={`Live disposable gate airlock: ${statusText}`}
+        aria-label={`Live proxy diagram: ${statusText}`}
       >
         <defs>
           <pattern id="live-bp-grid" width="20" height="20" patternUnits="userSpaceOnUse">
@@ -113,22 +117,22 @@ export function LiveAirlockSchematic({
 
         <rect x="0" y="0" width="880" height="162" fill="url(#live-bp-grid)" />
 
-        {/* NODE 1: UNTRUSTED CALLER / KIRO CREW AGENT */}
+        {/* NODE 1: AI AGENT / DEVELOPER */}
         <g transform="translate(18, 20)">
           <rect x="3" y="3" width="170" height="118" fill="var(--rule)" opacity="0.45" />
           <rect x="0" y="0" width="170" height="118" fill="var(--surface)" stroke="var(--ink)" strokeWidth="1.5" />
           <rect x="0" y="0" width="170" height="22" fill="var(--paper-alt)" stroke="var(--ink)" strokeWidth="1.5" />
-          <text x="10" y="15" className="svg-k">01 · AGENT / CURL / MCP</text>
+          <text x="10" y="15" className="svg-k">01 · AI AGENT / DEV</text>
           <text x="10" y="44" className="svg-title" style={{ fontSize: 13 }}>
-            {callerLabel || 'Kiro Crew / Client'}
+            {callerLabel || 'Kiro / Claude / curl'}
           </text>
-          <text x="10" y="62" className="svg-sub">Holds only /g/&lt;id&gt; URL</text>
+          <text x="10" y="62" className="svg-sub">Gets only temp URL</text>
           <line x1="10" y1="76" x2="160" y2="76" stroke="var(--rule)" strokeWidth="1" />
-          <text x="10" y="93" className="svg-k">RAW API KEY:</text>
-          <text x="10" y="108" className="svg-mono" fill="var(--forest)">never exposed (0 bytes)</text>
+          <text x="10" y="93" className="svg-k">SEES YOUR API KEY:</text>
+          <text x="10" y="108" className="svg-mono" fill="var(--forest)">Never (0 bytes)</text>
         </g>
 
-        {/* TRACK 1: Agent -> Airlock */}
+        {/* TRACK 1: Agent -> Proxy */}
         <g>
           <line
             x1="188"
@@ -147,7 +151,7 @@ export function LiveAirlockSchematic({
             }
           />
           <text x="238" y="47" textAnchor="middle" className="svg-k">
-            {isPaused ? 'HELD OPEN' : 'HTTP / MCP'}
+            {isPaused ? 'WAITING' : 'REQUEST'}
           </text>
           {!isStandby && !revoked && (
             <circle
@@ -166,7 +170,7 @@ export function LiveAirlockSchematic({
           )}
         </g>
 
-        {/* TRACK 4: Return Airlock -> Agent */}
+        {/* TRACK 4: Return Proxy -> Agent */}
         <g>
           <line
             x1="288"
@@ -198,14 +202,14 @@ export function LiveAirlockSchematic({
             {isBlocked
               ? `HTTP ${latestHttpStatus ?? 403}`
               : isRedacted
-                ? `${latestRedactions}x BLACKOUT`
+                ? `${latestRedactions}x HIDDEN`
                 : isAllowed
-                  ? 'CLEAN JSON'
-                  : 'SCRUBBED OUT'}
+                  ? 'CLEAN DATA'
+                  : 'SAFE OUTPUT'}
           </text>
         </g>
 
-        {/* NODE 2: CRYPTGATE DISPOSABLE EDGE AIRLOCK */}
+        {/* NODE 2: CRYPTGATE PROXY */}
         <g transform="translate(292, 14)">
           <rect x="4" y="4" width="296" height="132" fill="var(--rule)" opacity="0.5" />
           <rect
@@ -225,10 +229,10 @@ export function LiveAirlockSchematic({
             fill={isBlocked ? 'var(--vermilion)' : isPaused ? 'var(--ochre)' : 'var(--ink)'}
           />
           <text x="10" y="16" className="svg-k-inv">
-            02 · CRYPTGATE EDGE AIRLOCK · SQLITE DO
+            02 · CRYPTGATE PROXY (KEY HIDDEN HERE)
           </text>
 
-          {/* 3 internal hardware chambers */}
+          {/* 3 internal protection steps */}
           <g transform="translate(10, 34)">
             <rect
               x="0"
@@ -239,7 +243,7 @@ export function LiveAirlockSchematic({
               stroke={isEarlyBlock ? 'var(--vermilion)' : 'var(--rule-strong)'}
               strokeWidth="1.2"
             />
-            <text x="7" y="15" className="svg-k">BOUNDS</text>
+            <text x="7" y="15" className="svg-k">RULES</text>
             <text
               x="7"
               y="33"
@@ -248,7 +252,7 @@ export function LiveAirlockSchematic({
             >
               {isEarlyBlock ? 'BLOCKED' : readOnly ? 'READ-ONLY' : 'SCOPED'}
             </text>
-            <text x="7" y="48" className="svg-sub">SSRF · Path</text>
+            <text x="7" y="48" className="svg-sub">Path &amp; verb</text>
 
             <rect
               x="95"
@@ -259,16 +263,16 @@ export function LiveAirlockSchematic({
               stroke={isPaused ? 'var(--ochre)' : 'var(--rule-strong)'}
               strokeWidth={isPaused ? '1.8' : '1.2'}
             />
-            <text x="102" y="15" className="svg-k">HUMAN SEAL</text>
+            <text x="102" y="15" className="svg-k">APPROVAL</text>
             <text
               x="102"
               y="33"
               className="svg-mono"
               fill={isPaused ? 'var(--ochre)' : 'var(--ink)'}
             >
-              {isPaused ? 'PAUSED!' : requireApproval ? 'OP-LOCKED' : 'AUTO'}
+              {isPaused ? 'WAITING!' : requireApproval ? 'ASK FIRST' : 'AUTO'}
             </text>
-            <text x="102" y="48" className="svg-sub">256-bit Op</text>
+            <text x="102" y="48" className="svg-sub">Human click</text>
 
             <rect
               x="190"
@@ -280,7 +284,7 @@ export function LiveAirlockSchematic({
               strokeWidth="1.2"
             />
             <text x="197" y="15" className={isRedacted ? 'svg-k-inv' : 'svg-k'}>
-              SCRUBBER
+              REDACTION
             </text>
             <text
               x="197"
@@ -288,20 +292,20 @@ export function LiveAirlockSchematic({
               className="svg-mono"
               fill={isRedacted ? '#f4efe6' : 'var(--ink)'}
             >
-              {isRedacted ? `${latestRedactions} REDACTED` : '7 FORMATS'}
+              {isRedacted ? `${latestRedactions} SCRUBBED` : '7 FORMATS'}
             </text>
             <text x="197" y="48" className={isRedacted ? 'svg-k-censor' : 'svg-sub'}>
-              B64·Hex·URL
+              Raw·B64·Hex
             </text>
           </g>
 
           <line x1="10" y1="102" x2="286" y2="102" stroke="var(--rule)" strokeWidth="1" />
           <text x="10" y="120" className="svg-k">
-            SECRET SEALED HERE · ECDSA P-256 SIGNED
+            KEY ADDED ONLY HERE · SIGNED AUDIT LOG
           </text>
         </g>
 
-        {/* TRACK 2: Airlock -> Upstream */}
+        {/* TRACK 2: Proxy -> Upstream */}
         <g>
           <line
             x1="588"
@@ -314,7 +318,7 @@ export function LiveAirlockSchematic({
             markerEnd={reachedUpstream ? 'url(#l-arr-ok)' : 'url(#l-arr-muted)'}
           />
           <text x="638" y="47" textAnchor="middle" className="svg-k">
-            {reachedUpstream ? '+AUTH HEADER' : 'SEALED'}
+            {reachedUpstream ? '+REAL KEY' : 'LOCKED'}
           </text>
           {reachedUpstream && (
             <circle r="3.8" cy="56" fill="var(--forest)">
@@ -323,7 +327,7 @@ export function LiveAirlockSchematic({
           )}
         </g>
 
-        {/* TRACK 3: Upstream -> Airlock */}
+        {/* TRACK 3: Upstream -> Proxy */}
         <g>
           <line
             x1="688"
@@ -348,11 +352,11 @@ export function LiveAirlockSchematic({
             }
           />
           <text x="638" y="121" textAnchor="middle" className="svg-k">
-            {isRedirectBlocked ? '302 BLOCKED' : reachedUpstream ? 'RAW ECHO' : 'NO-3XX'}
+            {isRedirectBlocked ? '302 STOPPED' : reachedUpstream ? 'RESPONSE' : 'NO REDIRECT'}
           </text>
         </g>
 
-        {/* NODE 3: UPSTREAM API */}
+        {/* NODE 3: REAL API */}
         <g transform="translate(692, 20)">
           <rect x="3" y="3" width="170" height="118" fill="var(--rule)" opacity="0.45" />
           <rect
@@ -365,22 +369,22 @@ export function LiveAirlockSchematic({
             strokeWidth="1.5"
           />
           <rect x="0" y="0" width="170" height="22" fill="var(--paper-alt)" stroke="var(--ink)" strokeWidth="1.5" />
-          <text x="10" y="15" className="svg-k">03 · UPSTREAM TARGET</text>
+          <text x="10" y="15" className="svg-k">03 · TARGET API</text>
           <text x="10" y="44" className="svg-title" style={{ fontSize: 12.5 }}>
-            {shortOrigin}
+            {friendlyUpstream}
           </text>
           <text x="10" y="62" className="svg-sub">
-            {upstreamOrigin.startsWith('https://') ? 'Real Internet HTTPS API' : 'Built-in Adversarial Rig'}
+            {upstreamOrigin.startsWith('https://') ? 'Real Internet HTTPS API' : 'Safe Built-in Test API'}
           </text>
           <line x1="10" y1="76" x2="160" y2="76" stroke="var(--rule)" strokeWidth="1" />
-          <text x="10" y="93" className="svg-k">DISPATCH:</text>
+          <text x="10" y="93" className="svg-k">STATUS:</text>
           <text
             x="10"
             y="108"
             className="svg-mono"
             fill={isRedirectBlocked ? 'var(--vermilion)' : reachedUpstream ? 'var(--forest)' : 'var(--ink-3)'}
           >
-            {isRedirectBlocked ? '302 HALTED' : reachedUpstream ? 'verified HTTPS' : 'waiting'}
+            {isRedirectBlocked ? '302 Blocked' : reachedUpstream ? 'Connected' : 'Waiting'}
           </text>
         </g>
       </svg>
