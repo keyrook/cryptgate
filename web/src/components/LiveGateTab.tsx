@@ -1054,10 +1054,9 @@ export function LiveGateTab({
             }}
             onClick={() => setShowAdvanced((v) => !v)}
           >
-            <span>Scope &amp; Auth Options {showAdvanced ? '▴' : '▾'}</span>
+            <span>Scope &amp; Auth {showAdvanced ? '▴' : '▾'}</span>
             <span style={{ color: 'var(--ink-3)' }}>
-              {maxCalls} calls · {ttlMinutes}m · {readOnly ? 'RO' : 'RW'} ·{' '}
-              {requireApproval ? 'approval' : 'auto'}
+              {maxCalls}× · {ttlMinutes}m · {readOnly ? 'RO' : 'RW'} · {requireApproval ? 'HITL' : 'auto'}
             </span>
           </button>
 
