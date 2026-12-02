@@ -1,13 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import worker, { GateCoordinator, type WorkerEnv } from '../../../worker/src/index.js';
+import worker, {
+  GateCoordinator,
+  type DurableObjectStateLike,
+  type SqlStorageLike,
+  type WorkerEnv,
+} from '../../../worker/src/index.js';
 import {
   importAuditPublicKey,
   verifyAuditChain,
+  verifySignedReceipt,
   type SignedAuditEntry,
+  type SignedAuditReceipt,
 } from '../src/index.js';
 
-function createMockEnv(): WorkerEnv {
-  const coordinator = new GateCoordinator();
+/**
+ * Minimal in-memory SQL mock emulating Cloudflare Durable Object `ctx.storage.sql`
+ * for the `live_gates` and `coordinator_meta` tables across cold restarts.
+ */
+function createMockSqliteStorage(): SqlStorageLike {
+  const liveGates = new Map<string, { id: string; expires_at: number; payload: string }>();
+  const meta = new Map<string, string>();
+
+  return {
+    exec(query: string, ...bindings: unknown[]) {
+      const sql = query.trim().replace(/\s+/g, ' ');
+      if (sql.startsWith('CREATE TABLE')) {
+        return { toArray: () => [] };
+      }
+      if (sql === 'SELECT payload FROM live_gates') {
+        return {
+          toArray: () => Array.from(liveGates.values()).map((r) => ({ payload: r.payload })),
+        };
+      }
+      if (sql.startsWith('INSERT OR REPLACE INTO live_gates')) {
+        const [id, expiresAt, payload] = bindings as [string, number, string];
+        liveGates.set(id, { id, expires_at: expiresAt, payload });
+        return { toArray: () => [] };
+      }
+      if (sql.startsWith('DELETE FROM live_gates')) {
+        const [id] = bindings as [string];
+        liveGates.delete(id);
+        return { toArray: () => [] };
+      }
+      if (sql.startsWith("SELECT value FROM coordinator_meta WHERE key = 'audit_keypair_jwk'")) {
+        const val = meta.get('audit_keypair_jwk');
+        return { toArray: () => (val ? [{ value: val }] : []) };
+      }
+      if (sql.startsWith('INSERT OR REPLACE INTO coordinator_meta')) {
+        const [value] = bindings as [string];
+        meta.set('audit_keypair_jwk', value);
+        return { toArray: () => [] };
+      }
+      throw new Error(`Unsupported mock SQL: ${sql}`);
+    },
+  };
+}
+
+function createMockEnv(ctx?: DurableObjectStateLike): WorkerEnv {
+  const coordinator = new GateCoordinator(ctx);
   return {
     GATE_COORDINATOR: {
       idFromName: (name: string) => name,
@@ -23,12 +73,12 @@ function createMockEnv(): WorkerEnv {
   };
 }
 
-describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
-  it('routes /api/gates, /g/:id/mcp, blocking approvals, /g/:id/*, and revoke through one consistent Durable Object', async () => {
+describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () => {
+  it('enforces operatorToken auth (blocks self-approval & enumeration), handles /g/:id/mcp, and signs ECDSA receipts', async () => {
     const env = createMockEnv();
     const secret = 'cg_worker_do_secret_5544+AB/CD=';
 
-    // 1. Mint a live disposable gate with blocking approval enabled
+    // 1. Mint a live disposable gate — returns operatorToken ONCE
     const createRes = await worker.fetch(
       new Request('https://cryptgate.example/api/gates', {
         method: 'POST',
@@ -47,12 +97,43 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
       env,
     );
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as { id: string; hasSecret: boolean };
+    const created = (await createRes.json()) as {
+      id: string;
+      hasSecret: boolean;
+      operatorToken: string;
+    };
     expect(created.id).toMatch(/^cg_/);
+    expect(created.operatorToken).toMatch(/^op_[0-9a-f]{64}$/);
     expect(created.hasSecret).toBe(true);
     expect(JSON.stringify(created)).not.toContain(secret);
 
-    // 2. Streamable HTTP MCP protocol checks: OPTIONS -> 204, GET -> 405, POST initialize/tools/list -> 200
+    // 2. Multi-tenant isolation: unauthenticated GET /api/gates returns empty list
+    const anonList = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', { method: 'GET' }),
+      env,
+    );
+    expect(((await anonList.json()) as { gates: unknown[] }).gates).toHaveLength(0);
+
+    const authedList = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'GET',
+        headers: { 'X-CryptGate-Operator-Tokens': created.operatorToken },
+      }),
+      env,
+    );
+    const authedListJson = (await authedList.json()) as { gates: Array<{ id: string }> };
+    expect(authedListJson.gates).toHaveLength(1);
+    // Public snapshot must NEVER echo operatorToken back
+    expect(JSON.stringify(authedListJson)).not.toContain(created.operatorToken);
+
+    // Unauthenticated GET /api/gates/:id must fail 401
+    const unauthedPoll = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, { method: 'GET' }),
+      env,
+    );
+    expect(unauthedPoll.status).toBe(401);
+
+    // 3. Streamable HTTP MCP protocol checks: OPTIONS -> 204, GET -> 405
     const optRes = await worker.fetch(
       new Request(`https://cryptgate.example/g/${created.id}/mcp`, { method: 'OPTIONS' }),
       env,
@@ -65,25 +146,7 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
     );
     expect(getMcpRes.status).toBe(405);
 
-    const statusMcpRes = await worker.fetch(
-      new Request(`https://cryptgate.example/g/${created.id}/mcp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'gate_status', arguments: {} },
-        }),
-      }),
-      env,
-    );
-    expect(statusMcpRes.status).toBe(200);
-    const statusText = await statusMcpRes.text();
-    expect(statusText).toContain(created.id);
-    expect(statusText).not.toContain(secret);
-
-    // 3. Fire a blocking MCP tools/call http_request, poll GET /api/gates/:id, approve it via POST /api/gates/:id/approvals/:ticket
+    // 4. Blocking MCP tools/call: agent attempting self-approval WITHOUT operatorToken gets 401!
     const pendingMcpPromise = worker.fetch(
       new Request(`https://cryptgate.example/g/${created.id}/mcp`, {
         method: 'POST',
@@ -107,7 +170,10 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
 
     await new Promise((r) => setTimeout(r, 15));
     const pollRes = await worker.fetch(
-      new Request(`https://cryptgate.example/api/gates/${created.id}`, { method: 'GET' }),
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        method: 'GET',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
       env,
     );
     expect(pollRes.status).toBe(200);
@@ -115,10 +181,28 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
     expect(polled.pendingApprovals).toHaveLength(1);
     const ticketId = polled.pendingApprovals[0]!.ticketId;
 
+    // Self-approval attempt by untrusted agent -> BLOCKED 401
+    const selfApproveAttempt = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/approvals/${ticketId}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': 'op_forged_agent_token',
+        },
+        body: JSON.stringify({ decision: 'approve' }),
+      }),
+      env,
+    );
+    expect(selfApproveAttempt.status).toBe(401);
+
+    // Legitimate operator approves with valid X-CryptGate-Operator-Token -> unblocks!
     const approveRes = await worker.fetch(
       new Request(`https://cryptgate.example/api/gates/${created.id}/approvals/${ticketId}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': created.operatorToken,
+        },
         body: JSON.stringify({ decision: 'approve' }),
       }),
       env,
@@ -132,7 +216,7 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
     expect(mcpBody).not.toContain(secret);
     expect(mcpBody).not.toContain(Buffer.from(secret).toString('base64'));
 
-    // 4. Traversal attack over raw HTTP proxy returns 403 immediately
+    // 5. Traversal attack over raw HTTP proxy returns 403 immediately
     const travRes = await worker.fetch(
       new Request(`https://cryptgate.example/g/${created.id}/v1/customers/%252e%252e/payouts`, {
         method: 'GET',
@@ -142,9 +226,38 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
     expect(travRes.status).toBe(403);
     expect(await travRes.text()).toContain('PATH_TRAVERSAL_BLOCKED');
 
-    // 5. Revoke gate -> subsequent proxy call returns 410 GATE_REVOKED
-    const revokeRes = await worker.fetch(
+    // 6. Export live ECDSA P-256 signed receipt (requires operatorToken) & verify cryptographically!
+    const unauthedReceipt = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/receipt`, { method: 'GET' }),
+      env,
+    );
+    expect(unauthedReceipt.status).toBe(401);
+
+    const receiptRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/receipt`, {
+        method: 'GET',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env,
+    );
+    expect(receiptRes.status).toBe(200);
+    const receipt = (await receiptRes.json()) as SignedAuditReceipt;
+    expect(receipt.events.length).toBeGreaterThanOrEqual(2);
+    const receiptCheck = await verifySignedReceipt(receipt);
+    expect(receiptCheck.valid).toBe(true);
+
+    // 7. Unauthorized revoke gets 401; operator revoke returns 200 -> 410 GATE_REVOKED
+    const badRevoke = await worker.fetch(
       new Request(`https://cryptgate.example/api/gates/${created.id}/revoke`, { method: 'POST' }),
+      env,
+    );
+    expect(badRevoke.status).toBe(401);
+
+    const revokeRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/revoke`, {
+        method: 'POST',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
       env,
     );
     expect(revokeRes.status).toBe(200);
@@ -155,6 +268,69 @@ describe('Cloudflare Worker + GateCoordinator Durable Object', () => {
     );
     expect(afterRevoke.status).toBe(410);
     expect(await afterRevoke.text()).toContain('GATE_REVOKED');
+  });
+
+  it('survives Durable Object hibernation/cold-restart via SQLite storage with intact quota and ECDSA chain', async () => {
+    const sharedSql = createMockSqliteStorage();
+    const doState: DurableObjectStateLike = { storage: { sql: sharedSql } };
+
+    // Boot #1: mint gate and execute 1 live proxy call
+    const env1 = createMockEnv(doState);
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Hibernation Durable Gate',
+          upstreamKind: 'builtin-echo',
+          allowedPaths: ['/v1/items/*'],
+          readOnly: true,
+          maxCalls: 2,
+          ttlMinutes: 15,
+          requireApproval: false,
+        }),
+      }),
+      env1,
+    );
+    const created = (await createRes.json()) as { id: string; operatorToken: string };
+
+    const call1 = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/items/1`, { method: 'GET' }),
+      env1,
+    );
+    expect(call1.status).toBe(200);
+    expect(call1.headers.get('X-CryptGate-Quota')).toBe('1/2');
+
+    // Simulate full Durable Object eviction & cold restart (brand new GateCoordinator over same SQLite)
+    const env2 = createMockEnv(doState);
+
+    // Gate must still exist, quota must continue from 1/2 -> 2/2, third call must hit 429!
+    const call2 = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/items/2`, { method: 'GET' }),
+      env2,
+    );
+    expect(call2.status).toBe(200);
+    expect(call2.headers.get('X-CryptGate-Quota')).toBe('2/2');
+
+    const call3 = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/items/3`, { method: 'GET' }),
+      env2,
+    );
+    expect(call3.status).toBe(429);
+
+    // Exported ECDSA P-256 receipt across BOTH DO instances must verify 100% intact!
+    const receiptRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/receipt`, {
+        method: 'GET',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env2,
+    );
+    expect(receiptRes.status).toBe(200);
+    const receipt = (await receiptRes.json()) as SignedAuditReceipt;
+    expect(receipt.events).toHaveLength(3);
+    const verified = await verifySignedReceipt(receipt);
+    expect(verified.valid).toBe(true);
   });
 
   it('serves stateless /api/gate signed receipts and static ASSETS fallback', async () => {

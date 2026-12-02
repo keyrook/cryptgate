@@ -1,10 +1,46 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import type {
-  GateUpstreamKind,
-  GateVerdict,
-  HttpMethod,
-  PublicLiveGateSnapshot,
+import {
+  verifySignedReceipt,
+  type CreatedLiveGateResult,
+  type GateUpstreamKind,
+  type GateVerdict,
+  type HttpMethod,
+  type PublicLiveGateSnapshot,
+  type SignedAuditReceipt,
 } from '@cryptgate/engine';
+
+const OPERATOR_TOKEN_STORAGE_KEY = 'cryptgate.live.operatorTokens.v1';
+
+function readOperatorTokenMap(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(OPERATOR_TOKEN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOperatorToken(gateId: string, token: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = readOperatorTokenMap();
+    map[gateId] = token;
+    window.sessionStorage.setItem(OPERATOR_TOKEN_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function getOperatorToken(gateId: string): string {
+  return readOperatorTokenMap()[gateId] ?? '';
+}
+
+function getAllOperatorTokensHeader(): string {
+  return Object.values(readOperatorTokenMap()).filter(Boolean).join(',');
+}
 
 export interface LiveGateTelemetry {
   verdict: GateVerdict;
@@ -68,9 +104,13 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [inFlightLabel, setInFlightLabel] = useState<string | null>(null);
   const [lastCall, setLastCall] = useState<LiveCallOutput | null>(null);
-  const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp'>('curl');
+  const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp' | 'sdk'>('curl');
   const [approvalsCount, setApprovalsCount] = useState(0);
   const [copiedCurl, setCopiedCurl] = useState(false);
+  const [receiptCheck, setReceiptCheck] = useState<{
+    state: 'idle' | 'ok' | 'error';
+    message: string;
+  }>({ state: 'idle', message: '' });
 
   // Push real Live Gate telemetry straight up to the top Seismograph & KPI bar
   useEffect(() => {
@@ -105,7 +145,15 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
 
   const refreshGates = useCallback(async (focusId?: string) => {
     try {
-      const res = await fetch('/api/gates', { cache: 'no-store' });
+      const tokensHeader = getAllOperatorTokensHeader();
+      if (!tokensHeader) {
+        setAllGates([]);
+        return;
+      }
+      const res = await fetch('/api/gates', {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Tokens': tokensHeader },
+      });
       if (!res.ok) return;
       const data = (await res.json()) as { gates?: PublicLiveGateSnapshot[] };
       const list = data.gates ?? [];
@@ -123,19 +171,24 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     }
   }, []);
 
-  // Load existing gates on mount
+  // Load existing gates owned by this browser session on mount
   useEffect(() => {
     void refreshGates();
   }, [refreshGates]);
 
-  // Poll active gate every 750ms so external `curl` calls & blocking approvals appear live!
+  // Poll active gate every 750ms so external `curl` / MCP calls & blocking approvals appear live!
   useEffect(() => {
     if (!activeGate || activeGate.revoked) return;
     const pollId = window.setInterval(() => {
       setNowMs(Date.now());
       void (async () => {
         try {
-          const res = await fetch(`/api/gates/${activeGate.id}`, { cache: 'no-store' });
+          const opToken = getOperatorToken(activeGate.id);
+          if (!opToken) return;
+          const res = await fetch(`/api/gates/${activeGate.id}`, {
+            cache: 'no-store',
+            headers: { 'X-CryptGate-Operator-Token': opToken },
+          });
           if (res.ok) {
             const snap = (await res.json()) as PublicLiveGateSnapshot;
             setActiveGate(snap);
@@ -202,14 +255,19 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
           requireApproval,
         }),
       });
-      const data = (await res.json()) as PublicLiveGateSnapshot & { error?: string };
+      const data = (await res.json()) as CreatedLiveGateResult & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      if (data.operatorToken) {
+        saveOperatorToken(data.id, data.operatorToken);
+      }
       // Clear raw secret from browser state immediately once sealed on server
       setSecretValue('');
-      setActiveGate(data);
-      void refreshGates(data.id);
+      setReceiptCheck({ state: 'idle', message: '' });
+      const { operatorToken: _discard, ...publicSnap } = data;
+      setActiveGate(publicSnap);
+      void refreshGates(publicSnap.id);
     } catch (err) {
       setMintError(err instanceof Error ? err.message : 'Failed to mint gate');
     } finally {
@@ -219,7 +277,10 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
 
   const handleRevoke = async () => {
     if (!activeGate) return;
-    const res = await fetch(`/api/gates/${activeGate.id}/revoke`, { method: 'POST' });
+    const res = await fetch(`/api/gates/${activeGate.id}/revoke`, {
+      method: 'POST',
+      headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
+    });
     if (res.ok) {
       const snap = (await res.json()) as PublicLiveGateSnapshot;
       setActiveGate(snap);
@@ -232,13 +293,61 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     if (decision === 'approve') setApprovalsCount((n) => n + 1);
     const res = await fetch(`/api/gates/${activeGate.id}/approvals/${ticketId}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
+      },
       body: JSON.stringify({ decision }),
     });
     if (res.ok) {
       const data = (await res.json()) as { gate?: PublicLiveGateSnapshot };
       if (data.gate) setActiveGate(data.gate);
     }
+  };
+
+  const fetchLiveReceipt = async (): Promise<SignedAuditReceipt | null> => {
+    if (!activeGate) return null;
+    const res = await fetch(`/api/gates/${activeGate.id}/receipt`, {
+      cache: 'no-store',
+      headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as SignedAuditReceipt;
+  };
+
+  const handleVerifyLiveReceipt = async () => {
+    try {
+      const receipt = await fetchLiveReceipt();
+      if (!receipt) {
+        setReceiptCheck({ state: 'error', message: 'Could not load signed receipt from server.' });
+        return;
+      }
+      const verified = await verifySignedReceipt(receipt);
+      setReceiptCheck({
+        state: verified.valid ? 'ok' : 'error',
+        message: verified.valid
+          ? `CHAIN INTACT (${receipt.keyId}) · ${verified.reason}`
+          : `TAMPER DETECTED · ${verified.reason}`,
+      });
+    } catch (err) {
+      setReceiptCheck({
+        state: 'error',
+        message: err instanceof Error ? err.message : 'Verification failed',
+      });
+    }
+  };
+
+  const handleDownloadLiveReceipt = async () => {
+    if (!activeGate) return;
+    const receipt = await fetchLiveReceipt();
+    if (!receipt) return;
+    const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cryptgate-live-${activeGate.id}-receipt.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const fireRealMcpCall = async (samplePath: string) => {
@@ -281,7 +390,10 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
         body,
         latencyMs: Math.max(1, Math.round(performance.now() - t0)),
       });
-      const snapRes = await fetch(`/api/gates/${activeGate.id}`, { cache: 'no-store' });
+      const snapRes = await fetch(`/api/gates/${activeGate.id}`, {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
+      });
       if (snapRes.ok) setActiveGate((await snapRes.json()) as PublicLiveGateSnapshot);
     } catch (err) {
       setLastCall({
@@ -328,7 +440,10 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
         latencyMs: Math.max(1, Math.round(performance.now() - t0)),
       });
       // Immediately refresh snapshot after call completes
-      const snapRes = await fetch(`/api/gates/${activeGate.id}`, { cache: 'no-store' });
+      const snapRes = await fetch(`/api/gates/${activeGate.id}`, {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
+      });
       if (snapRes.ok) setActiveGate((await snapRes.json()) as PublicLiveGateSnapshot);
     } catch (err) {
       setLastCall({
@@ -375,7 +490,12 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       )
     : '';
 
-  const activeSnippet = snippetTab === 'curl' ? curlCommand : kiroMcpSnippet;
+  const sdkSnippet = activeGate
+    ? `// Zero-secret SDK / fetch baseURL override (no API key in agent code or .env)\nconst res = await fetch("${originBase}/g/${activeGate.id}${sampleAllowedPath}", {\n  headers: { "X-CryptGate-Reason": "agent task #409" },\n});\nconst data = await res.json(); // Secret injected server-side & scrubbed on return`
+    : '';
+
+  const activeSnippet =
+    snippetTab === 'curl' ? curlCommand : snippetTab === 'mcp' ? kiroMcpSnippet : sdkSnippet;
 
   const handleCopyCurl = async () => {
     if (!activeSnippet) return;
@@ -643,7 +763,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
               <div className="case-heading-row">
                 <div>
                   <div className="eyebrow" style={{ marginBottom: 4 }}>
-                    LIVE PROXY GATE · {activeGate.id} · {activeGate.upstreamOrigin}
+                    LIVE PROXY GATE · {activeGate.id} · {activeGate.upstreamOrigin} · OPERATOR-LOCKED
                   </div>
                   <h2 className="case-h2">{activeGate.label}</h2>
                 </div>
@@ -692,14 +812,14 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
               {/* Copyable Real Proxy URL (`curl`) OR Disposable Streamable HTTP MCP (`mcp.json`) */}
               <div className="code-box" style={{ marginBottom: 14 }}>
                 <div className="code-box-head" style={{ alignItems: 'center' }}>
-                  <div style={{ display: 'flex', gap: 12 }}>
+                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className={`subnav-btn ${snippetTab === 'curl' ? 'active' : ''}`}
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('curl')}
                     >
-                      REST / curl (/g/{activeGate.id}/*)
+                      REST / curl
                     </button>
                     <button
                       type="button"
@@ -707,7 +827,15 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('mcp')}
                     >
-                      Kiro MCP JSON (/g/{activeGate.id}/mcp)
+                      Kiro MCP JSON (/mcp)
+                    </button>
+                    <button
+                      type="button"
+                      className={`subnav-btn ${snippetTab === 'sdk' ? 'active' : ''}`}
+                      style={{ padding: '2px 0' }}
+                      onClick={() => setSnippetTab('sdk')}
+                    >
+                      SDK / baseURL
                     </button>
                   </div>
                   <button
@@ -716,7 +844,13 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                     style={{ height: 24 }}
                     onClick={() => void handleCopyCurl()}
                   >
-                    {copiedCurl ? 'Copied' : snippetTab === 'curl' ? 'Copy curl' : 'Copy mcp.json'}
+                    {copiedCurl
+                      ? 'Copied'
+                      : snippetTab === 'curl'
+                        ? 'Copy curl'
+                        : snippetTab === 'mcp'
+                          ? 'Copy mcp.json'
+                          : 'Copy snippet'}
                   </button>
                 </div>
                 <pre className="wire-pre" style={{ padding: '10px 12px' }}>
@@ -835,15 +969,43 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
               </section>
             )}
 
-            {/* Real-Time Server Traffic Feed */}
+            {/* Real-Time Server Traffic Feed + Server ECDSA P-256 Receipt */}
             <section className="desk-section">
-              <div className="section-bar" style={{ marginBottom: 8 }}>
+              <div className="section-bar" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
                 <span className="eyebrow">
                   Live Server Traffic Log ({activeGate.events.length} request
-                  {activeGate.events.length === 1 ? '' : 's'})
+                  {activeGate.events.length === 1 ? '' : 's'} · {activeGate.auditCount} ECDSA signed)
                 </span>
-                <span className="eyebrow">Auto-polling 750ms · external curl calls appear here</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="act act-quiet"
+                    style={{ height: 24 }}
+                    disabled={activeGate.auditCount === 0}
+                    onClick={() => void handleVerifyLiveReceipt()}
+                  >
+                    Verify Live ECDSA
+                  </button>
+                  <button
+                    type="button"
+                    className="act act-quiet"
+                    style={{ height: 24 }}
+                    disabled={activeGate.auditCount === 0}
+                    onClick={() => void handleDownloadLiveReceipt()}
+                  >
+                    Export Receipt (.json)
+                  </button>
+                </div>
               </div>
+
+              {receiptCheck.state !== 'idle' && (
+                <div
+                  className={`verdict-strip ${receiptCheck.state === 'ok' ? 'clean' : 'possessed'}`}
+                  style={{ marginBottom: 10 }}
+                >
+                  <span>{receiptCheck.message}</span>
+                </div>
+              )}
 
               {activeGate.events.length === 0 ? (
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-3)' }}>

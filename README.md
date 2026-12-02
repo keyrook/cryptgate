@@ -6,11 +6,11 @@ Mint a temporary, path-locked proxy URL (`/g/<id>/...`) and matching Streamable 
 
 ## What is in this repo
 
-- **`Live Disposable API Gate & MCP Server` (`POST /api/gates`, `POST /g/:id/mcp`, `ALL /g/:id/*`)** — Runs on Cloudflare Workers with a strongly-consistent Durable Object (`worker/src/index.ts` + `wrangler.jsonc`), the local Vite dev/preview server, or self-hosted via `cryptgate serve`:
+- **`Live Disposable API Gate & MCP Server` (`POST /api/gates`, `POST /g/:id/mcp`, `ALL /g/:id/*`)** — Runs on Cloudflare Workers with a SQLite-backed `GateCoordinator` Durable Object (`worker/src/index.ts` + `wrangler.jsonc`), the local Vite dev/preview server, or self-hosted via `cryptgate serve`:
   - Issues path-locked, read-only, quota-capped, TTL-expiring HTTP proxy URLs (`/g/:id/*`) and live Streamable HTTP MCP (`2025-03-26`) servers (`/g/:id/mcp`) usable from `curl`, SDK `baseURL` overrides, or `.kiro/settings/mcp.json`
+  - **Operator-locked control plane:** each gate returns a one-time 256-bit `operatorToken` required for polling, approvals, revocation, and receipt export—preventing untrusted agents holding `/g/:id/*` from self-approving or enumerating other sessions' gates
   - SSRF guard blocking RFC1918 private networks, loopback hosts, and cloud metadata IPs (`169.254.169.254`, `metadata.google.internal`)
-  - **Live blocking operator approval:** holds real incoming HTTP and MCP `tools/call` requests open on the server until an operator clicks Approve or Deny
-  - Strips hostile client headers (`Authorization`, `Accept-Encoding`, internal headers), blocks `3xx` redirects, scrubs 7 secret encodings from upstream responses, and revokes instantly (`410 GATE_REVOKED`)
+  - **Live blocking operator approval & ECDSA receipts:** holds real incoming HTTP and MCP `tools/call` requests open on the server until approved or denied, signs every live request into an ECDSA P-256 hash chain (`GET /api/gates/:id/receipt`), persists active gates and signing keys to Durable Object SQLite across hibernation, strips hostile headers, blocks `3xx` redirects, scrubs 7 secret encodings, and revokes instantly (`410 GATE_REVOKED`)
 - **`packages/engine` (`@cryptgate/engine`)** — Pure TypeScript security kernel with zero runtime dependencies (runs in Cloudflare Workers, Node 22, and browsers):
   - HTTPS and host allowlist enforcement (blocks suffix spoofing and non-loopback bridges)
   - Iterative percent-decoding and POSIX path canonicalization (catches `..`, `%2e%2e`, `%252e%252e`, null bytes, and backslashes)

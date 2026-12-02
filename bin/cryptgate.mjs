@@ -76,9 +76,33 @@ if (cmd === 'serve') {
       return;
     }
 
+    const getHeader = (name) => {
+      const val = req.headers[name.toLowerCase()];
+      return typeof val === 'string' ? val : Array.isArray(val) ? val.join(', ') : '';
+    };
+
+    const checkOp = (gateId) => {
+      const auth = manager.verifyOperator(gateId, getHeader('x-cryptgate-operator-token'));
+      if (auth === 'not_found') {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'GATE_NOT_FOUND' }));
+        return false;
+      }
+      if (auth === 'unauthorized') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'OPERATOR_AUTH_REQUIRED' }));
+        return false;
+      }
+      return true;
+    };
+
     if (rawUrl === '/api/gates' && method === 'GET') {
+      const tokens = getHeader('x-cryptgate-operator-tokens')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ gates: manager.listSnapshots() }, null, 2));
+      res.end(JSON.stringify({ gates: manager.listSnapshotsForTokens(tokens) }, null, 2));
       return;
     }
 
@@ -96,6 +120,7 @@ if (cmd === 'serve') {
 
     const appM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/approvals\/([^/?]+)$/);
     if (appM && method === 'POST') {
+      if (!checkOp(appM[1])) return;
       const body = JSON.parse((await readReqBody(req)) || '{}');
       const ok = manager.decideApproval(appM[1], appM[2], body.decision === 'approve' ? 'approve' : 'deny');
       res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
@@ -105,14 +130,25 @@ if (cmd === 'serve') {
 
     const revM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/revoke$/);
     if (revM && method === 'POST') {
+      if (!checkOp(revM[1])) return;
       const snap = manager.revokeGate(revM[1]);
       res.writeHead(snap ? 200 : 404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(snap ?? { error: 'Not found' }));
       return;
     }
 
+    const recM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/receipt$/);
+    if (recM && method === 'GET') {
+      if (!checkOp(recM[1])) return;
+      const receipt = await manager.exportSignedReceipt(recM[1]);
+      res.writeHead(receipt ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(receipt ?? { error: 'Not found' }, null, 2));
+      return;
+    }
+
     const getM = rawUrl.match(/^\/api\/gates\/([^/?]+)$/);
     if (getM && method === 'GET') {
+      if (!checkOp(getM[1])) return;
       const snap = manager.getSnapshot(getM[1]);
       res.writeHead(snap ? 200 : 404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(snap ?? { error: 'Not found' }));

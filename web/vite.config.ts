@@ -61,9 +61,36 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
       return;
     }
 
-    // 2. Live Disposable Gate Management API (`/api/gates...`)
+    // 2. Live Disposable Gate Management API (`/api/gates...`, operator-token protected)
+    const getHeader = (name: string): string => {
+      const val = req.headers[name.toLowerCase()];
+      if (typeof val === 'string') return val;
+      if (Array.isArray(val)) return val.join(', ');
+      return '';
+    };
+
+    const enforceOperator = (gateId: string): boolean => {
+      const auth = sharedLiveGates.verifyOperator(gateId, getHeader('x-cryptgate-operator-token'));
+      if (auth === 'not_found') {
+        sendJson(res, 404, { error: 'GATE_NOT_FOUND', message: 'Gate not found' });
+        return false;
+      }
+      if (auth === 'unauthorized') {
+        sendJson(res, 401, {
+          error: 'OPERATOR_AUTH_REQUIRED',
+          message: 'Valid X-CryptGate-Operator-Token required.',
+        });
+        return false;
+      }
+      return true;
+    };
+
     if (rawUrl === '/api/gates' && method === 'GET') {
-      sendJson(res, 200, { gates: sharedLiveGates.listSnapshots() });
+      const tokens = getHeader('x-cryptgate-operator-tokens')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      sendJson(res, 200, { gates: sharedLiveGates.listSnapshotsForTokens(tokens) });
       return;
     }
 
@@ -80,6 +107,7 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
 
     const approvalMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/approvals\/([^/?]+)$/);
     if (approvalMatch && method === 'POST') {
+      if (!enforceOperator(approvalMatch[1]!)) return;
       try {
         const body = JSON.parse((await readBody(req)) || '{}') as { decision?: 'approve' | 'deny' };
         const decision = body.decision === 'approve' ? 'approve' : 'deny';
@@ -97,6 +125,7 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
 
     const revokeMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/revoke$/);
     if (revokeMatch && method === 'POST') {
+      if (!enforceOperator(revokeMatch[1]!)) return;
       const updated = sharedLiveGates.revokeGate(revokeMatch[1]!);
       if (!updated) {
         sendJson(res, 404, { error: 'Gate not found' });
@@ -106,8 +135,21 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
       return;
     }
 
+    const receiptMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/receipt$/);
+    if (receiptMatch && method === 'GET') {
+      if (!enforceOperator(receiptMatch[1]!)) return;
+      const receipt = await sharedLiveGates.exportSignedReceipt(receiptMatch[1]!);
+      if (!receipt) {
+        sendJson(res, 404, { error: 'Gate not found' });
+        return;
+      }
+      sendJson(res, 200, receipt);
+      return;
+    }
+
     const getMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)$/);
     if (getMatch && method === 'GET') {
+      if (!enforceOperator(getMatch[1]!)) return;
       const snap = sharedLiveGates.getSnapshot(getMatch[1]!);
       if (!snap) {
         sendJson(res, 404, { error: 'Gate not found' });

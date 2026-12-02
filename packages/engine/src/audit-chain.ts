@@ -125,6 +125,52 @@ export async function createAuditKeypair(): Promise<AuditKeyHandle> {
   };
 }
 
+export interface SerializedAuditKeypair {
+  privateJwk: JsonWebKey;
+  publicJwk: JsonWebKey;
+}
+
+export async function exportAuditKeypairJwk(
+  handle: AuditKeyHandle,
+): Promise<SerializedAuditKeypair> {
+  const privateJwk = await getSubtle().exportKey('jwk', handle.privateKey);
+  return {
+    privateJwk,
+    publicJwk: handle.publicJwk,
+  };
+}
+
+export async function importAuditKeypairJwk(
+  serialized: SerializedAuditKeypair,
+): Promise<AuditKeyHandle> {
+  const subtle = getSubtle();
+  const [privateKey, publicKey] = await Promise.all([
+    subtle.importKey(
+      'jwk',
+      serialized.privateJwk,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['sign'],
+    ),
+    subtle.importKey(
+      'jwk',
+      serialized.publicJwk,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['verify'],
+    ),
+  ]);
+  const fingerprint = await sha256Hex(
+    `${serialized.publicJwk.x ?? ''}.${serialized.publicJwk.y ?? ''}`,
+  );
+  return {
+    keyId: `ecdsa-p256:${fingerprint.slice(0, 12)}`,
+    publicJwk: serialized.publicJwk,
+    privateKey,
+    publicKey,
+  };
+}
+
 export async function signAuditEntry(
   event: UnsignedAuditEvent,
   prevHash: string,

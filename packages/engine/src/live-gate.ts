@@ -1,4 +1,15 @@
 import {
+  GENESIS_HASH,
+  createAuditKeypair,
+  exportAuditKeypairJwk,
+  importAuditKeypairJwk,
+  signAuditEntry,
+  type AuditKeyHandle,
+  type SerializedAuditKeypair,
+  type SignedAuditEntry,
+  type SignedAuditReceipt,
+} from './audit-chain.js';
+import {
   STRIPPED_RESPONSE_HEADERS,
   stripHostileClientHeaders,
   validateMethodAndPathBounds,
@@ -66,10 +77,22 @@ export interface PublicLiveGateSnapshot {
   requireApproval: boolean;
   pendingApprovals: PendingLiveApproval[];
   events: LiveGateTrafficEvent[];
+  auditCount: number;
+  auditKeyId: string | null;
 }
 
-interface InternalGateRecord {
+/**
+ * Returned ONCE on gate creation. `operatorToken` authenticates control-plane
+ * actions (poll, approve/deny, revoke, receipt export) so an agent holding
+ * `/g/:id/*` or `/g/:id/mcp` cannot self-approve or inspect other users' gates.
+ */
+export interface CreatedLiveGateResult extends PublicLiveGateSnapshot {
+  operatorToken: string;
+}
+
+export interface PersistedLiveGateRecord {
   id: string;
+  operatorToken: string;
   label: string;
   upstreamKind: GateUpstreamKind;
   upstreamOrigin: string;
@@ -85,6 +108,20 @@ interface InternalGateRecord {
   revoked: boolean;
   requireApproval: boolean;
   events: LiveGateTrafficEvent[];
+  auditEntries: SignedAuditEntry[];
+  auditSeq: number;
+  auditPrevHash: string;
+}
+
+export interface LiveGatePersistenceAdapter {
+  loadAll(): PersistedLiveGateRecord[];
+  saveGate(record: PersistedLiveGateRecord): void;
+  deleteGate(gateId: string): void;
+  loadAuditKeypair?(): SerializedAuditKeypair | null;
+  saveAuditKeypair?(pair: SerializedAuditKeypair): void;
+}
+
+interface InternalGateRecord extends PersistedLiveGateRecord {
   pending: Map<
     string,
     {
@@ -135,12 +172,21 @@ export function isPrivateOrMetadataHost(hostname: string): boolean {
   return false;
 }
 
-function randomId(prefix: string): string {
-  const bytes = new Uint8Array(6);
+function randomId(prefix: string, byteLen = 6): string {
+  const bytes = new Uint8Array(byteLen);
   globalThis.crypto.getRandomValues(bytes);
   let hex = '';
   for (const b of bytes) hex += b.toString(16).padStart(2, '0');
   return `${prefix}_${hex}`;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export interface LiveProxyDispatchRequest {
@@ -193,13 +239,102 @@ export class LiveGateManager {
   private gates = new Map<string, InternalGateRecord>();
   private fetcher: ExternalFetcher;
   private approvalTimeoutMs: number;
+  private persistence?: LiveGatePersistenceAdapter;
+  private auditKeyPromise: Promise<AuditKeyHandle> | null = null;
+  private cachedKeyId: string | null = null;
+  private signChain: Promise<void> = Promise.resolve();
 
-  constructor(options?: { fetcher?: ExternalFetcher; approvalTimeoutMs?: number }) {
+  constructor(options?: {
+    fetcher?: ExternalFetcher;
+    approvalTimeoutMs?: number;
+    persistence?: LiveGatePersistenceAdapter;
+  }) {
     this.fetcher = options?.fetcher ?? defaultNodeBrowserFetch;
     this.approvalTimeoutMs = options?.approvalTimeoutMs ?? APPROVAL_WAIT_MS;
+    this.persistence = options?.persistence;
+
+    if (this.persistence) {
+      const now = Date.now();
+      for (const stored of this.persistence.loadAll()) {
+        // Auto-prune very old expired gates (> 24h past expiry)
+        if (stored.expiresAt + 24 * 60 * 60_000 < now) {
+          this.persistence.deleteGate(stored.id);
+          continue;
+        }
+        this.gates.set(stored.id, {
+          ...stored,
+          pending: new Map(),
+        });
+      }
+    }
   }
 
-  createGate(input: CreateLiveGateInput, now = Date.now()): PublicLiveGateSnapshot {
+  private getAuditKey(): Promise<AuditKeyHandle> {
+    if (!this.auditKeyPromise) {
+      this.auditKeyPromise = (async () => {
+        const stored = this.persistence?.loadAuditKeypair?.();
+        if (stored) {
+          const imported = await importAuditKeypairJwk(stored);
+          this.cachedKeyId = imported.keyId;
+          return imported;
+        }
+        const fresh = await createAuditKeypair();
+        this.cachedKeyId = fresh.keyId;
+        if (this.persistence?.saveAuditKeypair) {
+          const exported = await exportAuditKeypairJwk(fresh);
+          this.persistence.saveAuditKeypair(exported);
+        }
+        return fresh;
+      })();
+    }
+    return this.auditKeyPromise;
+  }
+
+  private persistRecord(rec: InternalGateRecord): void {
+    if (!this.persistence) return;
+    const { pending: _pending, ...serializable } = rec;
+    this.persistence.saveGate(serializable);
+  }
+
+  private enqueueSignedAudit(
+    rec: InternalGateRecord,
+    params: {
+      code: string;
+      action: string;
+      verdict: GateVerdict;
+      reasonCode: string;
+      redactions: number;
+      detail: string;
+    },
+  ): Promise<void> {
+    const run = async () => {
+      const key = await this.getAuditKey();
+      const seq = rec.auditSeq + 1;
+      const signed = await signAuditEntry(
+        {
+          seq,
+          timestamp: new Date().toISOString().slice(11, 23) + 'Z',
+          code: params.code,
+          action: params.action,
+          verdict: params.verdict,
+          reasonCode: params.reasonCode,
+          redactions: params.redactions,
+          detail: params.detail,
+        },
+        rec.auditPrevHash,
+        key,
+      );
+      rec.auditSeq = seq;
+      rec.auditPrevHash = signed.entryHash;
+      rec.auditEntries = [...rec.auditEntries.slice(-99), signed];
+      this.persistRecord(rec);
+    };
+    const next = this.signChain.then(run, run);
+    this.signChain = next.catch(() => {});
+    return next;
+  }
+
+  createGate(input: CreateLiveGateInput, now = Date.now()): CreatedLiveGateResult {
     let origin = 'self://builtin-echo';
     if (input.upstreamKind === 'builtin-redirect') {
       origin = 'self://builtin-redirect';
@@ -225,6 +360,7 @@ export class LiveGateManager {
     }
 
     const id = randomId('cg');
+    const operatorToken = randomId('op', 32);
     const cleanPaths = (input.allowedPaths ?? [])
       .map((p) => p.trim())
       .filter(Boolean);
@@ -254,6 +390,7 @@ export class LiveGateManager {
 
     const record: InternalGateRecord = {
       id,
+      operatorToken,
       label,
       upstreamKind: input.upstreamKind,
       upstreamOrigin: origin,
@@ -269,11 +406,27 @@ export class LiveGateManager {
       revoked: false,
       requireApproval: Boolean(input.requireApproval),
       events: [],
+      auditEntries: [],
+      auditSeq: 0,
+      auditPrevHash: GENESIS_HASH,
       pending: new Map(),
     };
 
     this.gates.set(id, record);
-    return this.snapshotOf(record);
+    this.persistRecord(record);
+    return {
+      ...this.snapshotOf(record),
+      operatorToken,
+    };
+  }
+
+  verifyOperator(gateId: string, suppliedToken?: string | null): 'ok' | 'not_found' | 'unauthorized' {
+    const rec = this.gates.get(gateId);
+    if (!rec) return 'not_found';
+    if (!suppliedToken || !constantTimeEqual(rec.operatorToken, suppliedToken.trim())) {
+      return 'unauthorized';
+    }
+    return 'ok';
   }
 
   getSnapshot(gateId: string): PublicLiveGateSnapshot | null {
@@ -287,6 +440,17 @@ export class LiveGateManager {
       .map((r) => this.snapshotOf(r));
   }
 
+  listSnapshotsForTokens(operatorTokens: Iterable<string>): PublicLiveGateSnapshot[] {
+    const tokenList = Array.from(operatorTokens)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokenList.length === 0) return [];
+    return Array.from(this.gates.values())
+      .filter((rec) => tokenList.some((tok) => constantTimeEqual(rec.operatorToken, tok)))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.snapshotOf(r));
+  }
+
   revokeGate(gateId: string): PublicLiveGateSnapshot | null {
     const rec = this.gates.get(gateId);
     if (!rec) return null;
@@ -296,7 +460,33 @@ export class LiveGateManager {
       pending.resolve('deny');
       rec.pending.delete(ticketId);
     }
+    this.persistRecord(rec);
+    void this.enqueueSignedAudit(rec, {
+      code: 'LIVE-REVOKE',
+      action: `REVOKE /g/${rec.id}`,
+      verdict: 'BLOCKED',
+      reasonCode: 'GATE_REVOKED',
+      redactions: 0,
+      detail: 'Operator invoked immediate revocation kill-switch.',
+    });
     return this.snapshotOf(rec);
+  }
+
+  async exportSignedReceipt(gateId: string): Promise<SignedAuditReceipt | null> {
+    const rec = this.gates.get(gateId);
+    if (!rec) return null;
+    await this.signChain;
+    const key = await this.getAuditKey();
+    return {
+      schema: 'cryptgate.signed-audit-ledger/v1',
+      algorithm: 'ECDSA-P256-SHA256',
+      keyId: key.keyId,
+      publicJwk: key.publicJwk,
+      exportedAt: new Date().toISOString(),
+      plaintextLeakageRate: '0.00%',
+      totalEvents: rec.auditEntries.length,
+      events: [...rec.auditEntries],
+    };
   }
 
   decideApproval(gateId: string, ticketId: string, decision: 'approve' | 'deny'): boolean {
@@ -318,12 +508,12 @@ export class LiveGateManager {
     const started = Date.now();
     const rec = this.gates.get(gateId);
 
-    const makeBlocked = (
+    const makeBlocked = async (
       status: number,
       reasonCode: string,
       message: string,
       strippedHeaders: string[] = [],
-    ): LiveProxyDispatchResponse => {
+    ): Promise<LiveProxyDispatchResponse> => {
       const body = JSON.stringify(
         {
           verdict: 'BLOCKED',
@@ -348,7 +538,17 @@ export class LiveGateManager {
         scrubMatches: [],
         responsePreview: body.slice(0, 360),
       };
-      if (rec) rec.events = [event, ...rec.events.slice(0, 39)];
+      if (rec) {
+        rec.events = [event, ...rec.events.slice(0, 39)];
+        await this.enqueueSignedAudit(rec, {
+          code: 'LIVE-BLOCKED',
+          action: `${req.method} ${req.rawPathAndQuery}`,
+          verdict: 'BLOCKED',
+          reasonCode,
+          redactions: 0,
+          detail: message.slice(0, 180),
+        });
+      }
       return {
         status,
         headers: {
@@ -363,19 +563,19 @@ export class LiveGateManager {
     };
 
     if (!rec) {
-      return makeBlocked(404, 'GATE_NOT_FOUND', `No active live gate with id "${gateId}".`);
+      return await makeBlocked(404, 'GATE_NOT_FOUND', `No active live gate with id "${gateId}".`);
     }
 
     if (rec.revoked) {
-      return makeBlocked(410, 'GATE_REVOKED', 'This disposable gate has been revoked by its operator.');
+      return await makeBlocked(410, 'GATE_REVOKED', 'This disposable gate has been revoked by its operator.');
     }
 
     if (rec.expiresAt <= now) {
-      return makeBlocked(410, 'GATE_EXPIRED', 'This disposable gate TTL has expired.');
+      return await makeBlocked(410, 'GATE_EXPIRED', 'This disposable gate TTL has expired.');
     }
 
     if (rec.callsUsed >= rec.maxCalls) {
-      return makeBlocked(
+      return await makeBlocked(
         429,
         'QUOTA_EXHAUSTED',
         `Gate call limit reached (${rec.callsUsed}/${rec.maxCalls}). Mint a new gate to continue.`,
@@ -405,7 +605,7 @@ export class LiveGateManager {
     });
 
     if (!bounds.ok) {
-      return makeBlocked(403, bounds.reasonCode, bounds.detail);
+      return await makeBlocked(403, bounds.reasonCode, bounds.detail);
     }
 
     // Strip hostile headers BEFORE approval/dispatch
@@ -437,7 +637,7 @@ export class LiveGateManager {
       });
 
       if (decision === 'timeout') {
-        return makeBlocked(
+        return await makeBlocked(
           408,
           'APPROVAL_TIMEOUT',
           'Operator did not approve within the clearance window (fail-closed).',
@@ -445,7 +645,7 @@ export class LiveGateManager {
         );
       }
       if (decision === 'deny' || rec.revoked) {
-        return makeBlocked(
+        return await makeBlocked(
           403,
           'OPERATOR_DENIED',
           'Operator explicitly denied this live request.',
@@ -520,7 +720,7 @@ export class LiveGateManager {
         });
       }
     } catch (err) {
-      return makeBlocked(
+      return await makeBlocked(
         502,
         'UPSTREAM_FETCH_ERROR',
         err instanceof Error ? err.message : 'Upstream connection failed.',
@@ -531,7 +731,7 @@ export class LiveGateManager {
     // No-redirect invariant (301/302/303/307/308)
     if ([301, 302, 303, 307, 308].includes(upstreamRes.status)) {
       const loc = upstreamRes.headers['location'] ?? upstreamRes.headers['Location'] ?? '<none>';
-      return makeBlocked(
+      return await makeBlocked(
         502,
         'REDIRECT_BLOCKED',
         `Upstream returned HTTP ${upstreamRes.status} redirect to "${loc}". Redirect following is disabled.`,
@@ -562,6 +762,14 @@ export class LiveGateManager {
       responsePreview: scrubbedB.text.slice(0, 480),
     };
     rec.events = [event, ...rec.events.slice(0, 39)];
+    await this.enqueueSignedAudit(rec, {
+      code: totalRedactions > 0 ? 'LIVE-REDACTED' : 'LIVE-ALLOWED',
+      action: `${req.method} ${bounds.canonicalPath}${rawQuery}`,
+      verdict,
+      reasonCode: event.reasonCode,
+      redactions: totalRedactions,
+      detail: `HTTP ${upstreamRes.status} via ${rec.upstreamOrigin} (${rec.callsUsed}/${rec.maxCalls})`,
+    });
 
     return {
       status: upstreamRes.status,
@@ -831,6 +1039,8 @@ export class LiveGateManager {
       requireApproval: rec.requireApproval,
       pendingApprovals: Array.from(rec.pending.values()).map((p) => p.info),
       events: [...rec.events],
+      auditCount: rec.auditEntries.length,
+      auditKeyId: this.cachedKeyId,
     };
   }
 }

@@ -1,12 +1,13 @@
 /**
- * Cloudflare Worker + Durable Object (`GateCoordinator`) entry point.
+ * Cloudflare Worker + SQLite-backed Durable Object (`GateCoordinator`) entry point.
  *
- * Guarantees strongly-consistent state across global edge requests for:
+ * Guarantees strongly-consistent, crash/hibernation-resilient state across global edge requests for:
  *   - POST /api/gate                         (stateless server-isolated verification)
- *   - GET/POST /api/gates                    (mint & list disposable scoped gates)
- *   - GET /api/gates/:id                     (poll gate state, pending approvals, traffic)
- *   - POST /api/gates/:id/approvals/:ticket  (unblock paused live HTTP / MCP calls!)
- *   - POST /api/gates/:id/revoke             (instant 410 GATE_REVOKED)
+ *   - GET/POST /api/gates                    (mint & list operator-scoped disposable gates)
+ *   - GET /api/gates/:id                     (poll gate state — requires X-CryptGate-Operator-Token)
+ *   - GET /api/gates/:id/receipt             (export ECDSA P-256 signed audit receipt)
+ *   - POST /api/gates/:id/approvals/:ticket  (unblock paused live HTTP / MCP calls — operator-authed)
+ *   - POST /api/gates/:id/revoke             (instant 410 GATE_REVOKED — operator-authed)
  *   - POST /g/:id/mcp                        (live Streamable HTTP MCP 2025-03-26 server)
  *   - ALL  /g/:id/*                          (live SSRF-guarded zero-secret HTTP proxy)
  *   - Static web/dist/* assets via env.ASSETS
@@ -16,6 +17,9 @@ import {
   handleServerGateRequest,
   type CreateLiveGateInput,
   type HttpMethod,
+  type LiveGatePersistenceAdapter,
+  type PersistedLiveGateRecord,
+  type SerializedAuditKeypair,
   type ServerGateRequestBody,
 } from '../../packages/engine/src/index.js';
 
@@ -32,6 +36,20 @@ interface FetcherLike {
   fetch(request: Request): Promise<Response>;
 }
 
+export interface SqlStorageCursorLike {
+  toArray(): Array<Record<string, unknown>>;
+}
+
+export interface SqlStorageLike {
+  exec(query: string, ...bindings: unknown[]): SqlStorageCursorLike;
+}
+
+export interface DurableObjectStateLike {
+  storage?: {
+    sql?: SqlStorageLike;
+  };
+}
+
 export interface WorkerEnv {
   GATE_COORDINATOR: DurableObjectNamespaceLike;
   ASSETS: FetcherLike;
@@ -42,7 +60,8 @@ function corsHeaders(): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, X-CryptGate-Reason',
+    'Access-Control-Allow-Headers':
+      'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, X-CryptGate-Reason, X-CryptGate-Operator-Token, X-CryptGate-Operator-Tokens',
   };
 }
 
@@ -57,14 +76,94 @@ function jsonResponse(status: number, data: unknown): Response {
   });
 }
 
+function createSqliteAdapter(sql: SqlStorageLike): LiveGatePersistenceAdapter {
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS live_gates (
+      id TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL,
+      payload TEXT NOT NULL
+    )`,
+  );
+  sql.exec(
+    `CREATE TABLE IF NOT EXISTS coordinator_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`,
+  );
+
+  return {
+    loadAll(): PersistedLiveGateRecord[] {
+      const rows = sql.exec('SELECT payload FROM live_gates').toArray();
+      const records: PersistedLiveGateRecord[] = [];
+      for (const row of rows) {
+        if (typeof row.payload !== 'string') continue;
+        try {
+          records.push(JSON.parse(row.payload) as PersistedLiveGateRecord);
+        } catch {
+          // Skip corrupted rows safely
+        }
+      }
+      return records;
+    },
+    saveGate(record: PersistedLiveGateRecord): void {
+      sql.exec(
+        'INSERT OR REPLACE INTO live_gates (id, expires_at, payload) VALUES (?, ?, ?)',
+        record.id,
+        record.expiresAt,
+        JSON.stringify(record),
+      );
+    },
+    deleteGate(gateId: string): void {
+      sql.exec('DELETE FROM live_gates WHERE id = ?', gateId);
+    },
+    loadAuditKeypair(): SerializedAuditKeypair | null {
+      const rows = sql
+        .exec("SELECT value FROM coordinator_meta WHERE key = 'audit_keypair_jwk'")
+        .toArray();
+      const first = rows[0];
+      if (!first || typeof first.value !== 'string') return null;
+      try {
+        return JSON.parse(first.value) as SerializedAuditKeypair;
+      } catch {
+        return null;
+      }
+    },
+    saveAuditKeypair(pair: SerializedAuditKeypair): void {
+      sql.exec(
+        "INSERT OR REPLACE INTO coordinator_meta (key, value) VALUES ('audit_keypair_jwk', ?)",
+        JSON.stringify(pair),
+      );
+    },
+  };
+}
+
 /**
- * Strongly-consistent Cloudflare Durable Object hosting live disposable gates
- * and holding real blocking HTTP / MCP approval promises across requests.
+ * Strongly-consistent Cloudflare Durable Object hosting live disposable gates,
+ * persisting state + ECDSA P-256 signing keys to Durable Object SQLite, and
+ * holding real blocking HTTP / MCP approval promises across requests.
  */
 export class GateCoordinator {
-  private manager = new LiveGateManager();
+  private manager: LiveGateManager;
 
-  constructor(_ctx?: unknown, _env?: WorkerEnv) {}
+  constructor(ctx?: DurableObjectStateLike, _env?: WorkerEnv) {
+    const persistence = ctx?.storage?.sql ? createSqliteAdapter(ctx.storage.sql) : undefined;
+    this.manager = new LiveGateManager({ persistence });
+  }
+
+  private checkOperator(gateId: string, request: Request): Response | null {
+    const token = request.headers.get('X-CryptGate-Operator-Token');
+    const auth = this.manager.verifyOperator(gateId, token);
+    if (auth === 'not_found') {
+      return jsonResponse(404, { error: 'GATE_NOT_FOUND', message: 'Gate not found.' });
+    }
+    if (auth === 'unauthorized') {
+      return jsonResponse(401, {
+        error: 'OPERATOR_AUTH_REQUIRED',
+        message: 'Valid X-CryptGate-Operator-Token required. Agents cannot self-approve or control gates.',
+      });
+    }
+    return null;
+  }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -75,9 +174,14 @@ export class GateCoordinator {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
-    // 1. Live Gate Management API
+    // 1. Live Gate Control Plane API (strictly scoped by per-gate operatorToken)
     if (path === '/api/gates' && method === 'GET') {
-      return jsonResponse(200, { gates: this.manager.listSnapshots() });
+      const rawTokens = request.headers.get('X-CryptGate-Operator-Tokens') || '';
+      const tokens = rawTokens
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      return jsonResponse(200, { gates: this.manager.listSnapshotsForTokens(tokens) });
     }
     if (path === '/api/gates' && method === 'POST') {
       try {
@@ -90,6 +194,8 @@ export class GateCoordinator {
 
     const appMatch = path.match(/^\/api\/gates\/([^/]+)\/approvals\/([^/]+)$/);
     if (appMatch && method === 'POST') {
+      const authErr = this.checkOperator(appMatch[1]!, request);
+      if (authErr) return authErr;
       const body = (await request.json().catch(() => ({}))) as { decision?: 'approve' | 'deny' };
       const ok = this.manager.decideApproval(
         appMatch[1]!,
@@ -102,12 +208,24 @@ export class GateCoordinator {
 
     const revMatch = path.match(/^\/api\/gates\/([^/]+)\/revoke$/);
     if (revMatch && method === 'POST') {
+      const authErr = this.checkOperator(revMatch[1]!, request);
+      if (authErr) return authErr;
       const snap = this.manager.revokeGate(revMatch[1]!);
       return snap ? jsonResponse(200, snap) : jsonResponse(404, { error: 'Gate not found' });
     }
 
+    const receiptMatch = path.match(/^\/api\/gates\/([^/]+)\/receipt$/);
+    if (receiptMatch && method === 'GET') {
+      const authErr = this.checkOperator(receiptMatch[1]!, request);
+      if (authErr) return authErr;
+      const receipt = await this.manager.exportSignedReceipt(receiptMatch[1]!);
+      return receipt ? jsonResponse(200, receipt) : jsonResponse(404, { error: 'Gate not found' });
+    }
+
     const getMatch = path.match(/^\/api\/gates\/([^/]+)$/);
     if (getMatch && method === 'GET') {
+      const authErr = this.checkOperator(getMatch[1]!, request);
+      if (authErr) return authErr;
       const snap = this.manager.getSnapshot(getMatch[1]!);
       return snap ? jsonResponse(200, snap) : jsonResponse(404, { error: 'Gate not found' });
     }
