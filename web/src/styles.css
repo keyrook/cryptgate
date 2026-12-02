@@ -221,6 +221,76 @@ code {
   background: var(--forest);
 }
 
+/* Provider preset selector */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.preset-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.preset-chip:hover {
+  background: var(--paper-alt);
+  border-color: var(--rule-strong);
+  color: var(--ink);
+}
+
+.preset-chip.active {
+  background: var(--surface);
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+[data-theme='ink'] .preset-chip.active {
+  background: var(--paper-well);
+  border-color: var(--ink-2);
+  box-shadow: none;
+}
+
+.preset-chip-icon {
+  flex-shrink: 0;
+  opacity: 0.78;
+  transition: opacity 0.12s ease;
+}
+
+.preset-chip:hover .preset-chip-icon,
+.preset-chip.active .preset-chip-icon {
+  opacity: 1;
+}
+
+.preset-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.provider-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 /* Status pills */
 .stamp,
 .rubber-stamp {

@@ -20,6 +20,7 @@ import { AuditLedger } from './components/AuditLedger.js';
 import { CrewBridgeTab } from './components/CrewBridgeTab.js';
 import { ExorcistTab } from './components/ExorcistTab.js';
 import { LiveGateTab, type LiveGateSeed } from './components/LiveGateTab.js';
+import { GitHubIcon, MoonIcon, SunIcon } from './components/ProviderIcons.js';
 
 type MainTab = 'live' | 'arena' | 'exorcist' | 'crew';
 type SurfaceTheme = 'paper' | 'ink';
@@ -453,6 +454,7 @@ export function App(): React.ReactElement {
             className="act act-quiet"
             onClick={() => setTheme((t) => (t === 'paper' ? 'ink' : 'paper'))}
           >
+            {theme === 'paper' ? <MoonIcon size={13} /> : <SunIcon size={13} />}
             {theme === 'paper' ? 'Dark' : 'Light'}
           </button>
           <a
@@ -461,6 +463,7 @@ export function App(): React.ReactElement {
             target="_blank"
             rel="noreferrer"
           >
+            <GitHubIcon size={14} />
             GitHub
           </a>
         </div>

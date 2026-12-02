@@ -8,6 +8,24 @@ import {
   type PublicLiveGateSnapshot,
   type SignedAuditReceipt,
 } from '@cryptgate/engine';
+import {
+  ProviderIcon,
+  detectProviderFromUpstream,
+  type ProviderIconKind,
+} from './ProviderIcons.js';
+
+const PROVIDER_PRESETS: ReadonlyArray<{
+  id: ProviderIconKind;
+  presetKey: 'openai' | 'anthropic' | 'stripe' | 'github-api' | 'github' | 'echo';
+  label: string;
+}> = [
+  { id: 'openai', presetKey: 'openai', label: 'OpenAI' },
+  { id: 'anthropic', presetKey: 'anthropic', label: 'Anthropic' },
+  { id: 'stripe', presetKey: 'stripe', label: 'Stripe' },
+  { id: 'github', presetKey: 'github-api', label: 'GitHub' },
+  { id: 'npm', presetKey: 'github', label: 'npm' },
+  { id: 'echo', presetKey: 'echo', label: 'Echo test' },
+];
 
 const OPERATOR_TOKEN_STORAGE_KEY = 'cryptgate.live.operatorTokens.v1';
 
@@ -120,6 +138,7 @@ export function LiveGateTab({
   const [maxCalls, setMaxCalls] = useState(10);
   const [ttlMinutes, setTtlMinutes] = useState(15);
   const [requireApproval, setRequireApproval] = useState(true);
+  const [activePreset, setActivePreset] = useState<ProviderIconKind | null>('echo');
   const [seedNote, setSeedNote] = useState<string | null>(null);
 
   const [minting, setMinting] = useState(false);
@@ -246,6 +265,7 @@ export function LiveGateTab({
   // Apply handoff preset when user clicks "Seal into Live Gate ->" from 03 Scanner
   useEffect(() => {
     if (!seedPreset) return;
+    setActivePreset(detectProviderFromUpstream(seedPreset.upstreamKind, seedPreset.upstreamOrigin));
     setLabel(seedPreset.label);
     setUpstreamKind(seedPreset.upstreamKind);
     setUpstreamOrigin(seedPreset.upstreamOrigin);
@@ -336,6 +356,7 @@ export function LiveGateTab({
     setMintError(null);
     setSeedNote(null);
     if (preset === 'echo') {
+      setActivePreset('echo');
       setLabel('Customer API test proxy');
       setUpstreamKind('builtin-echo');
       setAuthScheme('bearer');
@@ -345,6 +366,7 @@ export function LiveGateTab({
       setTtlMinutes(15);
       setRequireApproval(true);
     } else if (preset === 'github') {
+      setActivePreset('npm');
       setLabel('npm registry proxy');
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://registry.npmjs.org');
@@ -355,6 +377,7 @@ export function LiveGateTab({
       setTtlMinutes(15);
       setRequireApproval(false);
     } else if (preset === 'openai') {
+      setActivePreset('openai');
       setLabel('OpenAI API proxy');
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.openai.com');
@@ -365,6 +388,7 @@ export function LiveGateTab({
       setTtlMinutes(15);
       setRequireApproval(true);
     } else if (preset === 'anthropic') {
+      setActivePreset('anthropic');
       setLabel('Anthropic API proxy');
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.anthropic.com');
@@ -375,6 +399,7 @@ export function LiveGateTab({
       setTtlMinutes(15);
       setRequireApproval(true);
     } else if (preset === 'stripe') {
+      setActivePreset('stripe');
       setLabel('Stripe read-only proxy');
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.stripe.com');
@@ -385,6 +410,7 @@ export function LiveGateTab({
       setTtlMinutes(15);
       setRequireApproval(true);
     } else {
+      setActivePreset('github');
       setLabel('GitHub API proxy');
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.github.com');
@@ -996,55 +1022,19 @@ export function LiveGateTab({
           Store an API key on the server and hand out a temporary proxy URL or MCP endpoint instead.
         </p>
 
-        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 14 }}>
-          <button
-            type="button"
-            className="act act-quiet"
-            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-            onClick={() => applyPreset('openai')}
-          >
-            OpenAI
-          </button>
-          <button
-            type="button"
-            className="act act-quiet"
-            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-            onClick={() => applyPreset('anthropic')}
-          >
-            Anthropic
-          </button>
-          <button
-            type="button"
-            className="act act-quiet"
-            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-            onClick={() => applyPreset('stripe')}
-          >
-            Stripe
-          </button>
-          <button
-            type="button"
-            className="act act-quiet"
-            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-            onClick={() => applyPreset('github-api')}
-          >
-            GitHub
-          </button>
-          <button
-            type="button"
-            className="act act-quiet"
-            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-            onClick={() => applyPreset('github')}
-          >
-            npm
-          </button>
-          <button
-            type="button"
-            className="act act-quiet"
-            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-            onClick={() => applyPreset('echo')}
-          >
-            Echo test
-          </button>
+        <div className="preset-grid" role="group" aria-label="Provider presets">
+          {PROVIDER_PRESETS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`preset-chip ${activePreset === item.id ? 'active' : ''}`}
+              aria-pressed={activePreset === item.id}
+              onClick={() => applyPreset(item.presetKey)}
+            >
+              <ProviderIcon provider={item.id} size={13.5} className="preset-chip-icon" />
+              <span className="preset-chip-label">{item.label}</span>
+            </button>
+          ))}
         </div>
 
         <form onSubmit={(e) => void handleMintGate(e)} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
@@ -1056,10 +1046,14 @@ export function LiveGateTab({
               id="gate-kind"
               className="text-input"
               value={upstreamKind}
-              onChange={(e) => setUpstreamKind(e.target.value as GateUpstreamKind)}
+              onChange={(e) => {
+                const nextKind = e.target.value as GateUpstreamKind;
+                setUpstreamKind(nextKind);
+                setActivePreset(detectProviderFromUpstream(nextKind, upstreamOrigin));
+              }}
             >
-              <option value="builtin-echo">Built-in echo server (tests secret redaction)</option>
-              <option value="https-api">HTTPS API (OpenAI, Stripe, GitHub, etc.)</option>
+              <option value="builtin-echo">Built-in echo server (redaction test)</option>
+              <option value="https-api">HTTPS API (custom origin)</option>
               <option value="builtin-redirect">Built-in 302 redirect test</option>
             </select>
           </div>
@@ -1073,7 +1067,11 @@ export function LiveGateTab({
                 id="gate-origin"
                 className="text-input"
                 value={upstreamOrigin}
-                onChange={(e) => setUpstreamOrigin(e.target.value)}
+                onChange={(e) => {
+                  const nextOrigin = e.target.value;
+                  setUpstreamOrigin(nextOrigin);
+                  setActivePreset(detectProviderFromUpstream(upstreamKind, nextOrigin));
+                }}
                 placeholder="https://api.stripe.com"
               />
             </div>
@@ -1330,28 +1328,34 @@ export function LiveGateTab({
                 </button>
               )}
             </div>
-            {allGates.slice(0, 6).map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                className={`case-row ${g.id === activeGate?.id ? 'active' : ''}`}
-                style={{ padding: '8px 10px' }}
-                onClick={() => {
-                  setActiveGate(g);
-                  setLastCall(null);
-                }}
-              >
-                <div className="case-row-top">
-                  <span className="case-num">{g.id}</span>
-                  <span className={`stamp ${g.revoked ? 'BLOCKED' : 'ALLOWED'}`}>
-                    {g.revoked ? 'revoked' : `${g.callsUsed}/${g.maxCalls}`}
-                  </span>
-                </div>
-                <div className="case-title" style={{ fontSize: 12.5 }}>
-                  {g.label}
-                </div>
-              </button>
-            ))}
+            {allGates.slice(0, 6).map((g) => {
+              const rowProvider = detectProviderFromUpstream(g.upstreamKind, g.upstreamOrigin);
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={`case-row ${g.id === activeGate?.id ? 'active' : ''}`}
+                  style={{ padding: '8px 10px' }}
+                  onClick={() => {
+                    setActiveGate(g);
+                    setLastCall(null);
+                  }}
+                >
+                  <div className="case-row-top">
+                    <span className="case-num">{g.id}</span>
+                    <span className={`stamp ${g.revoked ? 'BLOCKED' : 'ALLOWED'}`}>
+                      {g.revoked ? 'revoked' : `${g.callsUsed}/${g.maxCalls}`}
+                    </span>
+                  </div>
+                  <div className="case-title provider-inline" style={{ fontSize: 12.5 }}>
+                    {rowProvider && (
+                      <ProviderIcon provider={rowProvider} size={12.5} className="preset-chip-icon" />
+                    )}
+                    <span>{g.label}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </aside>
@@ -1385,6 +1389,7 @@ export function LiveGateTab({
                 disabled={agentRunning || minting}
                 onClick={() => void handleOneClickGithubLive()}
               >
+                <ProviderIcon provider="npm" size={13.5} />
                 Test with npm registry
               </button>
             </div>
@@ -1545,7 +1550,16 @@ export function LiveGateTab({
                   >
                     /g/{activeGate.id} · {activeGate.upstreamOrigin}
                   </div>
-                  <h2 className="case-h2">{activeGate.label}</h2>
+                  <h2 className="case-h2 provider-inline">
+                    {(() => {
+                      const activeProvider = detectProviderFromUpstream(
+                        activeGate.upstreamKind,
+                        activeGate.upstreamOrigin,
+                      );
+                      return activeProvider ? <ProviderIcon provider={activeProvider} size={16} /> : null;
+                    })()}
+                    <span>{activeGate.label}</span>
+                  </h2>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span
