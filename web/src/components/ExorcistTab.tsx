@@ -36,7 +36,7 @@ export function ExorcistTab(): React.ReactElement {
   const [copied, setCopied] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [loadedFileName, setLoadedFileName] = useState<string | null>(null);
-  const [repoInput, setRepoInput] = useState('keyrook/passhold');
+  const [repoInput, setRepoInput] = useState('keyrook/cryptgate');
   const [auditingRepo, setAuditingRepo] = useState(false);
   const [repoError, setRepoError] = useState<string | null>(null);
   const [repoReport, setRepoReport] = useState<RepoAuditReport | null>(null);

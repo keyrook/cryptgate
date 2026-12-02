@@ -1,8 +1,12 @@
 # CryptGate
 
+**Live Demo (Cloudflare Worker + SQLite Durable Object):** https://cryptgate.keyrook-labs.workers.dev
+
 Disposable scoped API gates and Streamable HTTP MCP endpoints for AI agents, packaged as a Kiro Crew app and zero-secret containment workbench.
 
 Mint a temporary, path-locked proxy URL (`/g/<id>/...`) and matching Streamable HTTP MCP endpoint (`/g/<id>/mcp`) for an API key—give an agent, contractor, or Kiro Crew worker 15 minutes and 10 read-only calls without handing over the raw secret, pause real incoming HTTP/MCP requests for live human approval, and revoke access in one click.
+
+> **15-second live test:** Open https://cryptgate.keyrook-labs.workers.dev and click **Run Poisoned Kiro Agent (Live Attack)** to watch a prompt-injected agent fail self-approval (`401`), fail `%252e%252e` traversal (`403`), fail `DELETE` (`403`), pause live over `/g/:id/mcp` for your human approval, return 6x blackout-redacted JSON, and verify an ECDSA P-256 receipt (`CHAIN INTACT`).
 
 ## What is in this repo
 

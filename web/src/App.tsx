@@ -570,14 +570,18 @@ export function App(): React.ReactElement {
       {/* Seismograph Trace + Inline Tabular Metrics (live-synced to active tab!) */}
       <section className="signal-strip">
         <OscilloscopeCanvas
-          verdict={activeTab === 'live' && liveTelemetry ? liveTelemetry.verdict : evaluation.verdict}
+          verdict={activeTab === 'live' ? (liveTelemetry?.verdict ?? 'ALLOWED') : evaluation.verdict}
           killSwitch={
-            activeTab === 'live' && liveTelemetry ? liveTelemetry.revoked : gate.isKilled()
+            activeTab === 'live' ? Boolean(liveTelemetry?.revoked) : gate.isKilled()
           }
           redactionCount={
-            activeTab === 'live' && liveTelemetry
-              ? liveTelemetry.redacted
-              : evaluation.totalRedactions
+            activeTab === 'live' ? (liveTelemetry?.redacted ?? 0) : evaluation.totalRedactions
+          }
+          standby={activeTab === 'live' && !liveTelemetry}
+          traceLabel={
+            activeTab === 'live'
+              ? 'LIVE EDGE AIRLOCK · SQLITE DURABLE OBJECT'
+              : 'CONTAINMENT TRACE · 127.0.0.1 KERNEL'
           }
           theme={theme}
         />
@@ -591,8 +595,8 @@ export function App(): React.ReactElement {
             <span className="metric-label">Blocked</span>
             <span className="metric-val t-block">
               {String(
-                activeTab === 'live' && liveTelemetry
-                  ? liveTelemetry.blocked
+                activeTab === 'live'
+                  ? (liveTelemetry?.blocked ?? 0)
                   : liveKpis.threatsBlocked,
               ).padStart(2, '0')}
             </span>
@@ -601,8 +605,8 @@ export function App(): React.ReactElement {
             <span className="metric-label">Redacted</span>
             <span className="metric-val t-ink">
               {String(
-                activeTab === 'live' && liveTelemetry
-                  ? liveTelemetry.redacted
+                activeTab === 'live'
+                  ? (liveTelemetry?.redacted ?? 0)
                   : liveKpis.encodingsExorcised,
               ).padStart(2, '0')}
             </span>
@@ -611,7 +615,7 @@ export function App(): React.ReactElement {
             <span className="metric-label">Approvals</span>
             <span className="metric-val t-warn">
               {String(
-                activeTab === 'live' && liveTelemetry ? liveTelemetry.approvals : sealsStamped,
+                activeTab === 'live' ? (liveTelemetry?.approvals ?? 0) : sealsStamped,
               ).padStart(2, '0')}
             </span>
           </div>

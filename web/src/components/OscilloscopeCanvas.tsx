@@ -6,6 +6,8 @@ interface OscilloscopeCanvasProps {
   killSwitch: boolean;
   redactionCount: number;
   theme: 'paper' | 'ink';
+  standby?: boolean;
+  traceLabel?: string;
 }
 
 const LABELS: Record<GateVerdict, string> = {
@@ -20,6 +22,8 @@ export function OscilloscopeCanvas({
   killSwitch,
   redactionCount,
   theme,
+  standby = false,
+  traceLabel = 'CONTAINMENT TRACE · 127.0.0.1 KERNEL',
 }: OscilloscopeCanvasProps): React.ReactElement {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -82,7 +86,11 @@ export function OscilloscopeCanvas({
       ctx.stroke();
 
       const mid = height / 2;
-      const stroke = killSwitch ? colors.BLOCKED : colors[verdict];
+      const stroke = standby
+        ? colors.axis
+        : killSwitch
+          ? colors.BLOCKED
+          : colors[verdict];
 
       // Crisp mechanical pen plotter line (zero neon blur!)
       ctx.beginPath();
@@ -93,7 +101,9 @@ export function OscilloscopeCanvas({
         const t = x / width;
         let y = mid;
 
-        if (killSwitch) {
+        if (standby) {
+          y = mid + Math.sin(t * 8 + phase * 1.1) * (height * 0.08);
+        } else if (killSwitch) {
           y = mid + (Math.sin(x * 1.1 + phase * 10) > 0.94 ? (Math.random() - 0.5) * 6 : 0);
         } else if (verdict === 'BLOCKED') {
           const spike = Math.sin(t * 28 + phase * 4.2) * Math.cos(t * 11 - phase * 1.8);
@@ -128,14 +138,18 @@ export function OscilloscopeCanvas({
 
     frameId = window.requestAnimationFrame(render);
     return () => window.cancelAnimationFrame(frameId);
-  }, [verdict, killSwitch, redactionCount, theme]);
+  }, [verdict, killSwitch, redactionCount, theme, standby]);
 
   return (
     <div className="seismo-wrap">
       <div className="seismo-meta">
-        <span>CONTAINMENT TRACE · 127.0.0.1 KERNEL</span>
-        <span className={`stamp ${killSwitch ? 'BLOCKED' : verdict}`}>
-          {killSwitch ? 'STOP-ALL ARMED' : LABELS[verdict]}
+        <span>{traceLabel}</span>
+        <span className={`stamp ${standby ? 'ALLOWED' : killSwitch ? 'BLOCKED' : verdict}`}>
+          {standby
+            ? 'STANDBY · READY TO MINT'
+            : killSwitch
+              ? 'STOP-ALL ARMED'
+              : LABELS[verdict]}
         </span>
       </div>
       <canvas

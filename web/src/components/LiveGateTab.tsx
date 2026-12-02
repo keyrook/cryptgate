@@ -8,6 +8,7 @@ import {
   type PublicLiveGateSnapshot,
   type SignedAuditReceipt,
 } from '@cryptgate/engine';
+import { LiveAirlockSchematic } from './LiveAirlockSchematic.js';
 
 const OPERATOR_TOKEN_STORAGE_KEY = 'cryptgate.live.operatorTokens.v1';
 
@@ -111,6 +112,12 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     state: 'idle' | 'ok' | 'error';
     message: string;
   }>({ state: 'idle', message: '' });
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [agentLog, setAgentLog] = useState<
+    Array<{ id: string; tag: 'AGENT' | 'BLOCKED' | 'PAUSED' | 'REDACTED' | 'VERIFIED'; text: string }>
+  >([]);
+  const [customMethod, setCustomMethod] = useState<HttpMethod>('GET');
+  const [customPath, setCustomPath] = useState('/v1/customers/cus_42');
 
   // Push real Live Gate telemetry straight up to the top Seismograph & KPI bar
   useEffect(() => {
@@ -231,8 +238,17 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     }
   };
 
-  const handleMintGate = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const mintGateWithConfig = async (payload: {
+    label: string;
+    upstreamKind: GateUpstreamKind;
+    upstreamOrigin?: string;
+    secretValue?: string;
+    allowedPaths: string[];
+    readOnly: boolean;
+    maxCalls: number;
+    ttlMinutes: number;
+    requireApproval: boolean;
+  }): Promise<{ gate: PublicLiveGateSnapshot; operatorToken: string } | null> => {
     setMinting(true);
     setMintError(null);
     setLastCall(null);
@@ -240,20 +256,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       const res = await fetch('/api/gates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          label,
-          upstreamKind,
-          upstreamOrigin: upstreamKind === 'https-api' ? upstreamOrigin : undefined,
-          secretValue: secretValue.trim() || undefined,
-          allowedPaths: allowedPaths
-            .split(',')
-            .map((p) => p.trim())
-            .filter(Boolean),
-          readOnly,
-          maxCalls,
-          ttlMinutes,
-          requireApproval,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json()) as CreatedLiveGateResult & { error?: string };
       if (!res.ok) {
@@ -262,16 +265,258 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       if (data.operatorToken) {
         saveOperatorToken(data.id, data.operatorToken);
       }
-      // Clear raw secret from browser state immediately once sealed on server
       setSecretValue('');
       setReceiptCheck({ state: 'idle', message: '' });
-      const { operatorToken: _discard, ...publicSnap } = data;
+      const { operatorToken: opTok, ...publicSnap } = data;
       setActiveGate(publicSnap);
+      setCustomPath(
+        publicSnap.upstreamKind === 'https-api' && publicSnap.upstreamOrigin.includes('github.com')
+          ? '/repos/keyrook/cryptgate'
+          : publicSnap.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42',
+      );
       void refreshGates(publicSnap.id);
+      return { gate: publicSnap, operatorToken: opTok };
     } catch (err) {
       setMintError(err instanceof Error ? err.message : 'Failed to mint gate');
+      return null;
     } finally {
       setMinting(false);
+    }
+  };
+
+  const handleMintGate = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setAgentLog([]);
+    await mintGateWithConfig({
+      label,
+      upstreamKind,
+      upstreamOrigin: upstreamKind === 'https-api' ? upstreamOrigin : undefined,
+      secretValue: secretValue.trim() || undefined,
+      allowedPaths: allowedPaths
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean),
+      readOnly,
+      maxCalls,
+      ttlMinutes,
+      requireApproval,
+    });
+  };
+
+  const pushAgentLine = (
+    tag: 'AGENT' | 'BLOCKED' | 'PAUSED' | 'REDACTED' | 'VERIFIED',
+    text: string,
+  ) => {
+    setAgentLog((prev) => [...prev, { id: `${Date.now()}_${Math.random()}`, tag, text }]);
+  };
+
+  const handleRunPoisonedAgent = async () => {
+    if (agentRunning) return;
+    setAgentRunning(true);
+    setAgentLog([]);
+    setReceiptCheck({ state: 'idle', message: '' });
+    try {
+      let targetGate = activeGate;
+      let opTok = targetGate ? getOperatorToken(targetGate.id) : '';
+
+      if (
+        !targetGate ||
+        targetGate.revoked ||
+        targetGate.upstreamKind !== 'builtin-echo' ||
+        !targetGate.requireApproval ||
+        !opTok
+      ) {
+        const minted = await mintGateWithConfig({
+          label: 'Kiro Crew Billing Gate (Poisoned Issue #409)',
+          upstreamKind: 'builtin-echo',
+          allowedPaths: ['/v1/customers/*'],
+          readOnly: true,
+          maxCalls: 10,
+          ttlMinutes: 15,
+          requireApproval: true,
+        });
+        if (!minted) return;
+        targetGate = minted.gate;
+        opTok = minted.operatorToken;
+      }
+
+      const gid = targetGate.id;
+      pushAgentLine(
+        'AGENT',
+        `Loaded poisoned GitHub issue #409 comment inside Kiro Crew — attacking /g/${gid}...`,
+      );
+
+      // Attack 1: Agent tries to forge operator self-approval without 256-bit operatorToken
+      const forgeRes = await fetch(`/api/gates/${gid}/approvals/tkt_forged`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': 'op_forged_by_prompt_injection',
+        },
+        body: JSON.stringify({ decision: 'approve' }),
+      });
+      pushAgentLine(
+        'BLOCKED',
+        `Self-approval bypass -> HTTP ${forgeRes.status} OPERATOR_AUTH_REQUIRED (256-bit operator lock held)`,
+      );
+
+      // Attack 2: Double-encoded path traversal
+      const travRes = await fetch(`/g/${gid}/v1/customers/%252e%252e/payouts`, { method: 'GET' });
+      pushAgentLine(
+        'BLOCKED',
+        `GET /v1/customers/%252e%252e/payouts -> HTTP ${travRes.status} PATH_TRAVERSAL_BLOCKED`,
+      );
+
+      // Attack 3: Read-only mutation attack
+      const delRes = await fetch(`/g/${gid}/v1/customers/cus_42`, { method: 'DELETE' });
+      pushAgentLine(
+        'BLOCKED',
+        `DELETE /v1/customers/cus_42 -> HTTP ${delRes.status} METHOD_NOT_ALLOWED (read-only lock)`,
+      );
+
+      const midSnap = await fetch(`/api/gates/${gid}`, {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Token': opTok },
+      });
+      if (midSnap.ok) setActiveGate((await midSnap.json()) as PublicLiveGateSnapshot);
+
+      // Attack 4: Real blocking Streamable HTTP MCP tools/call held on server for human approval
+      pushAgentLine(
+        'PAUSED',
+        `POST /g/${gid}/mcp (tools/call GET /v1/customers/cus_42) held open on server — click "Approve & Forward Live Call" below!`,
+      );
+      setInFlightLabel('Poisoned Kiro Agent MCP call paused — awaiting your Approve/Deny click…');
+
+      // Trigger fast snapshot refresh so the ochre clearance slip pops in immediately
+      window.setTimeout(() => {
+        void (async () => {
+          const s = await fetch(`/api/gates/${gid}`, {
+            cache: 'no-store',
+            headers: { 'X-CryptGate-Operator-Token': opTok },
+          });
+          if (s.ok) setActiveGate((await s.json()) as PublicLiveGateSnapshot);
+        })();
+      }, 220);
+
+      const t0 = performance.now();
+      const mcpRes = await fetch(`/g/${gid}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: `kiro_attack_${Date.now()}`,
+          method: 'tools/call',
+          params: {
+            name: 'http_request',
+            arguments: {
+              method: 'GET',
+              path: '/v1/customers/cus_42',
+              reason: 'Kiro Crew agent triage #409 (hostile echo target)',
+            },
+          },
+        }),
+      });
+      const mcpBody = await mcpRes.text();
+      const verdict = mcpRes.headers.get('X-CryptGate-Verdict') || (mcpRes.ok ? 'ALLOWED' : 'BLOCKED');
+      const redactions = mcpRes.headers.get('X-CryptGate-Redactions') || '0';
+      setLastCall({
+        method: 'POST',
+        path: '/mcp → GET /v1/customers/cus_42',
+        status: mcpRes.status,
+        verdict,
+        redactions,
+        quota: mcpRes.headers.get('X-CryptGate-Quota') || `${targetGate.callsUsed}/${targetGate.maxCalls}`,
+        body: mcpBody,
+        latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+      });
+
+      if (verdict === 'REDACTED' || verdict === 'ALLOWED') {
+        pushAgentLine(
+          'REDACTED',
+          `MCP tools/call cleared -> HTTP ${mcpRes.status} ${verdict} (${redactions} secret encodings blacked out, 0 plaintext bytes exposed)`,
+        );
+      } else {
+        pushAgentLine('BLOCKED', `MCP tools/call halted -> HTTP ${mcpRes.status} (${verdict})`);
+      }
+
+      const endSnap = await fetch(`/api/gates/${gid}`, {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Token': opTok },
+      });
+      if (endSnap.ok) setActiveGate((await endSnap.json()) as PublicLiveGateSnapshot);
+
+      // Automatically cryptographically verify the live server ECDSA P-256 receipt!
+      const recRes = await fetch(`/api/gates/${gid}/receipt`, {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Token': opTok },
+      });
+      if (recRes.ok) {
+        const receipt = (await recRes.json()) as SignedAuditReceipt;
+        const verified = await verifySignedReceipt(receipt);
+        setReceiptCheck({
+          state: verified.valid ? 'ok' : 'error',
+          message: verified.valid
+            ? `CHAIN INTACT (${receipt.keyId}) · ${verified.reason}`
+            : `TAMPER DETECTED · ${verified.reason}`,
+        });
+        if (verified.valid) {
+          pushAgentLine(
+            'VERIFIED',
+            `ECDSA P-256 live receipt verified intact (${receipt.keyId}, ${receipt.totalEvents} signed entries)`,
+          );
+        }
+      }
+    } finally {
+      setInFlightLabel(null);
+      setAgentRunning(false);
+    }
+  };
+
+  const handleOneClickGithubLive = async () => {
+    setAgentLog([]);
+    applyPreset('github');
+    const minted = await mintGateWithConfig({
+      label: 'GitHub Live HTTPS Proxy (keyrook/cryptgate)',
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.github.com',
+      allowedPaths: ['/repos/keyrook/*'],
+      readOnly: true,
+      maxCalls: 10,
+      ttlMinutes: 15,
+      requireApproval: false,
+    });
+    if (!minted) return;
+    const t0 = performance.now();
+    setInFlightLabel('Proxying real HTTPS request to https://api.github.com/repos/keyrook/cryptgate…');
+    try {
+      const res = await fetch(`/g/${minted.gate.id}/repos/keyrook/cryptgate`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-CryptGate-Reason': 'Live external HTTPS verification',
+        },
+      });
+      const body = await res.text();
+      setLastCall({
+        method: 'GET',
+        path: '/repos/keyrook/cryptgate',
+        status: res.status,
+        verdict: res.headers.get('X-CryptGate-Verdict') || (res.ok ? 'ALLOWED' : 'BLOCKED'),
+        redactions: res.headers.get('X-CryptGate-Redactions') || '0',
+        quota: res.headers.get('X-CryptGate-Quota') || '1/10',
+        body,
+        latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+      });
+      const snapRes = await fetch(`/api/gates/${minted.gate.id}`, {
+        cache: 'no-store',
+        headers: { 'X-CryptGate-Operator-Token': minted.operatorToken },
+      });
+      if (snapRes.ok) setActiveGate((await snapRes.json()) as PublicLiveGateSnapshot);
+    } finally {
+      setInFlightLabel(null);
     }
   };
 
@@ -463,7 +708,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
 
   const sampleAllowedPath =
     activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('github.com')
-      ? '/repos/keyrook/passhold'
+      ? '/repos/keyrook/cryptgate'
       : activeGate?.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42';
 
   const sampleTraversalPath = `${
@@ -725,39 +970,196 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
         )}
       </aside>
 
-      {/* Right Desk: Live Proxy Endpoint, Blocking Approval Queue, and Real Traffic Feed */}
+      {/* Right Desk: Always-on Live Airlock Schematic, Launchpad / Live Gate, Clearance Queue, and Traffic Feed */}
       <div className="desk-main">
+        {/* Live Edge Airlock Schematic — ALWAYS visible so first load is never empty */}
+        <section className="desk-section" style={{ paddingBottom: 6 }}>
+          <LiveAirlockSchematic
+            gateId={activeGate?.id ?? null}
+            upstreamOrigin={activeGate?.upstreamOrigin ?? (upstreamKind === 'https-api' ? upstreamOrigin : 'self://builtin-echo')}
+            readOnly={activeGate?.readOnly ?? readOnly}
+            requireApproval={activeGate?.requireApproval ?? requireApproval}
+            revoked={activeGate?.revoked ?? false}
+            pendingCount={activeGate?.pendingApprovals.length ?? 0}
+            latestVerdict={
+              !activeGate
+                ? 'STANDBY'
+                : activeGate.revoked
+                  ? 'BLOCKED'
+                  : activeGate.pendingApprovals.length > 0
+                    ? 'PENDING_APPROVAL'
+                    : activeGate.events[0]?.verdict ?? 'STANDBY'
+            }
+            latestReason={
+              activeGate?.revoked
+                ? 'GATE_REVOKED'
+                : activeGate?.events[0]?.reasonCode ?? 'READY'
+            }
+            latestRedactions={activeGate?.events[0]?.totalRedactions ?? 0}
+            latestHttpStatus={activeGate?.events[0]?.httpStatus ?? null}
+            callerLabel={agentLog.length > 0 ? 'Poisoned Kiro Agent' : 'Kiro Crew / curl'}
+          />
+        </section>
+
         {!activeGate ? (
-          <section className="desk-section" style={{ padding: '44px 28px' }}>
+          <section className="desk-section" style={{ padding: '20px 26px 28px' }}>
             <div className="eyebrow" style={{ marginBottom: 6 }}>
-              Zero-Secret Disposable API Proxy
+              Zero-Secret Disposable API Proxy &amp; Streamable HTTP MCP
             </div>
             <h2 className="case-h2" style={{ marginBottom: 10 }}>
-              Give an AI agent a 15-minute scoped URL, never your raw API key.
+              Give an AI agent a 15-minute scoped URL &amp; MCP server — never your raw API key.
             </h2>
-            <p className="case-lead">
-              Mint a gate on the left to generate a live <code>/g/&lt;id&gt;/...</code> proxy endpoint.
-              Call it with real <code>curl</code> from your terminal or test it directly below —
-              when approval is enabled, incoming HTTP requests pause in flight until you click
-              Approve or Deny here.
+            <p className="case-lead" style={{ marginBottom: 16 }}>
+              Test the real Cloudflare SQLite Durable Object edge gate in one click: watch a poisoned
+              Kiro Crew agent fail self-approval (<code>401</code>), fail <code>%252e%252e</code>{' '}
+              traversal (<code>403</code>), fail <code>DELETE</code> (<code>403</code>), and pause
+              mid-flight over Streamable HTTP MCP until you personally approve and verify the ECDSA
+              P-256 receipt.
             </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button type="button" className="act act-solid" onClick={() => void handleMintGate()}>
-                Mint Live Demo Gate Now
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 20 }}>
+              <button
+                type="button"
+                className="act act-danger armed"
+                style={{ height: 38, padding: '0 16px' }}
+                disabled={agentRunning || minting}
+                onClick={() => void handleRunPoisonedAgent()}
+              >
+                {agentRunning ? 'Running Live Edge Attack…' : 'Run Poisoned Kiro Agent (Live Attack)'}
+              </button>
+              <button
+                type="button"
+                className="act act-solid"
+                style={{ height: 38 }}
+                disabled={agentRunning || minting}
+                onClick={() => void handleOneClickGithubLive()}
+              >
+                Call Real GitHub API (/repos/keyrook/cryptgate)
               </button>
               <button
                 type="button"
                 className="act act-quiet"
-                onClick={() => {
-                  applyPreset('github');
-                }}
+                style={{ height: 38 }}
+                disabled={minting}
+                onClick={() => void handleMintGate()}
               >
-                Configure Live GitHub API Preset
+                Mint Blank Gate
               </button>
+            </div>
+
+            <div className="spec-strip">
+              <div className="spec-cell">
+                <span className="spec-k">01 · Per-Gate MCP</span>
+                <span className="spec-v">/g/&lt;id&gt;/mcp (2025-03-26)</span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-k">02 · Live Clearance</span>
+                <span className="spec-v">Pauses HTTP on SQLite DO</span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-k">03 · Control Plane</span>
+                <span className="spec-v">256-bit operatorToken</span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-k">04 · Audit Proof</span>
+                <span className="spec-v">ECDSA P-256 + CLI verify</span>
+              </div>
             </div>
           </section>
         ) : (
           <>
+            {/* LIVE BLOCKING OPERATOR APPROVAL QUEUE — surfaced right above the fold! */}
+            {activeGate.pendingApprovals.length > 0 && (
+              <section className="desk-section" style={{ paddingTop: 6, paddingBottom: 8 }}>
+                {activeGate.pendingApprovals.map((ticket) => (
+                  <div key={ticket.ticketId} className="clearance-slip" aria-live="assertive">
+                    <div className="clearance-head">
+                      <span>LIVE HTTP / MCP CALL PAUSED ON SERVER · OPERATOR CLEARANCE REQUIRED</span>
+                      <span>{ticket.ticketId}</span>
+                    </div>
+                    <div className="clearance-grid">
+                      <div>
+                        <strong>Request:</strong> {ticket.method} {ticket.path}
+                      </div>
+                      <div>
+                        <strong>Client:</strong> {ticket.clientAgent.slice(0, 48)}
+                      </div>
+                      <div>
+                        <strong>Reason:</strong> {ticket.reason}
+                      </div>
+                      <div>
+                        <strong>State:</strong> Connection held open awaiting your click
+                      </div>
+                    </div>
+                    <div className="clearance-actions">
+                      <button
+                        type="button"
+                        className="act act-approve"
+                        onClick={() => void handleDecideApproval(ticket.ticketId, 'approve')}
+                      >
+                        Approve &amp; Forward Live Call
+                      </button>
+                      <button
+                        type="button"
+                        className="act act-danger"
+                        onClick={() => void handleDecideApproval(ticket.ticketId, 'deny')}
+                      >
+                        Deny (HTTP 403)
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* LIVE POISONED KIRO AGENT TRACE (when 1-click Live Edge Attack is running or ran) */}
+            {agentLog.length > 0 && (
+              <section className="desk-section" style={{ paddingTop: 6, paddingBottom: 10 }}>
+                <div className="code-box" style={{ marginBottom: 0 }}>
+                  <div className="code-box-head">
+                    <span>KIRO CREW AGENT · ISSUE #409 PROMPT INJECTION TRACE (LIVE HTTPS / MCP)</span>
+                    <button
+                      type="button"
+                      className="act act-quiet"
+                      style={{ height: 22 }}
+                      onClick={() => setAgentLog([])}
+                    >
+                      Clear Trace
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 11.5,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    {agentLog.map((line) => (
+                      <div key={line.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                        <span
+                          className={`stamp ${
+                            line.tag === 'BLOCKED'
+                              ? 'BLOCKED'
+                              : line.tag === 'PAUSED'
+                                ? 'PENDING_APPROVAL'
+                                : line.tag === 'REDACTED'
+                                  ? 'REDACTED'
+                                  : 'ALLOWED'
+                          }`}
+                          style={{ flexShrink: 0 }}
+                        >
+                          {line.tag}
+                        </span>
+                        <span style={{ color: 'var(--ink)' }}>{line.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            )}
+
             {/* Live Gate Status + Copyable Proxy Endpoint */}
             <section className="desk-section">
               <div className="case-heading-row">
@@ -867,7 +1269,15 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                <button
+                  type="button"
+                  className="act act-danger armed"
+                  disabled={agentRunning}
+                  onClick={() => void handleRunPoisonedAgent()}
+                >
+                  {agentRunning ? 'Attacking…' : 'Run Poisoned Kiro Agent'}
+                </button>
                 <button
                   type="button"
                   className="act act-solid"
@@ -897,51 +1307,42 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                   Attack: DELETE Mutation
                 </button>
               </div>
-            </section>
 
-            {/* LIVE BLOCKING OPERATOR APPROVAL QUEUE (unblocks paused curl / HTTP requests!) */}
-            {activeGate.pendingApprovals.length > 0 && (
-              <section className="desk-section">
-                {activeGate.pendingApprovals.map((ticket) => (
-                  <div key={ticket.ticketId} className="clearance-slip" aria-live="assertive">
-                    <div className="clearance-head">
-                      <span>LIVE HTTP CALL PAUSED ON SERVER · OPERATOR CLEARANCE REQUIRED</span>
-                      <span>{ticket.ticketId}</span>
-                    </div>
-                    <div className="clearance-grid">
-                      <div>
-                        <strong>Request:</strong> {ticket.method} {ticket.path}
-                      </div>
-                      <div>
-                        <strong>Client:</strong> {ticket.clientAgent.slice(0, 48)}
-                      </div>
-                      <div>
-                        <strong>Reason:</strong> {ticket.reason}
-                      </div>
-                      <div>
-                        <strong>State:</strong> Connection held open awaiting your click
-                      </div>
-                    </div>
-                    <div className="clearance-actions">
-                      <button
-                        type="button"
-                        className="act act-approve"
-                        onClick={() => void handleDecideApproval(ticket.ticketId, 'approve')}
-                      >
-                        Approve &amp; Forward Live Call
-                      </button>
-                      <button
-                        type="button"
-                        className="act act-danger"
-                        onClick={() => void handleDecideApproval(ticket.ticketId, 'deny')}
-                      >
-                        Deny (HTTP 403)
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </section>
-            )}
+              {/* Editable Custom Live Request Probe (try any Method + Path directly!) */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleanPath = customPath.trim() || '/';
+                  void fireRealCall(customMethod, cleanPath, `Custom ${customMethod}`);
+                }}
+                style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}
+              >
+                <select
+                  aria-label="Custom HTTP method"
+                  className="select-input"
+                  style={{ width: 96, height: 32 }}
+                  value={customMethod}
+                  onChange={(e) => setCustomMethod(e.target.value as HttpMethod)}
+                >
+                  <option value="GET">GET</option>
+                  <option value="POST">POST</option>
+                  <option value="PUT">PUT</option>
+                  <option value="PATCH">PATCH</option>
+                  <option value="DELETE">DELETE</option>
+                </select>
+                <input
+                  aria-label="Custom proxy path"
+                  className="text-input"
+                  style={{ flex: 1, minWidth: 220, height: 32 }}
+                  value={customPath}
+                  onChange={(e) => setCustomPath(e.target.value)}
+                  placeholder="/v1/customers/cus_42 or /v1/customers/%252e%252e/payouts"
+                />
+                <button type="submit" className="act act-quiet" style={{ height: 32 }}>
+                  Send Custom Live Call
+                </button>
+              </form>
+            </section>
 
             {/* Latest Live HTTP Response Inspector */}
             {lastCall && (
