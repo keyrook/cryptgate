@@ -106,7 +106,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
   const [inFlightLabel, setInFlightLabel] = useState<string | null>(null);
   const [lastCall, setLastCall] = useState<LiveCallOutput | null>(null);
   const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp' | 'sdk'>('curl');
-  const [approvalsCount, setApprovalsCount] = useState(0);
+  const [approvalsByGate, setApprovalsByGate] = useState<Record<string, number>>({});
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [receiptCheck, setReceiptCheck] = useState<{
     state: 'idle' | 'ok' | 'error';
@@ -142,10 +142,10 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       verdict: latestVerdict,
       blocked,
       redacted,
-      approvals: approvalsCount,
+      approvals: approvalsByGate[activeGate.id] ?? 0,
       revoked: activeGate.revoked,
     });
-  }, [activeGate, approvalsCount, onTelemetryChange]);
+  }, [activeGate, approvalsByGate, onTelemetryChange]);
 
   const originBase =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4173';
@@ -219,10 +219,10 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       setTtlMinutes(15);
       setRequireApproval(true);
     } else if (preset === 'github') {
-      setLabel('GitHub Read-Only Repo Gate');
+      setLabel('Live HTTPS Proxy (npm @keyrook/passhold-cli)');
       setUpstreamKind('https-api');
-      setUpstreamOrigin('https://api.github.com');
-      setAllowedPaths('/repos/*');
+      setUpstreamOrigin('https://registry.npmjs.org');
+      setAllowedPaths('/@keyrook/*');
       setReadOnly(true);
       setMaxCalls(10);
       setTtlMinutes(15);
@@ -270,9 +270,11 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       const { operatorToken: opTok, ...publicSnap } = data;
       setActiveGate(publicSnap);
       setCustomPath(
-        publicSnap.upstreamKind === 'https-api' && publicSnap.upstreamOrigin.includes('github.com')
-          ? '/repos/keyrook/cryptgate'
-          : publicSnap.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42',
+        publicSnap.upstreamKind === 'https-api' && publicSnap.upstreamOrigin.includes('npmjs.org')
+          ? '/@keyrook/passhold-cli/latest'
+          : publicSnap.upstreamKind === 'https-api' && publicSnap.upstreamOrigin.includes('github.com')
+            ? '/repos/keyrook/cryptgate'
+            : publicSnap.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42',
       );
       void refreshGates(publicSnap.id);
       return { gate: publicSnap, operatorToken: opTok };
@@ -479,10 +481,10 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     setAgentLog([]);
     applyPreset('github');
     const minted = await mintGateWithConfig({
-      label: 'GitHub Live HTTPS Proxy (keyrook/cryptgate)',
+      label: 'Live HTTPS Proxy (npm @keyrook/passhold-cli)',
       upstreamKind: 'https-api',
-      upstreamOrigin: 'https://api.github.com',
-      allowedPaths: ['/repos/keyrook/*'],
+      upstreamOrigin: 'https://registry.npmjs.org',
+      allowedPaths: ['/@keyrook/*'],
       readOnly: true,
       maxCalls: 10,
       ttlMinutes: 15,
@@ -490,9 +492,9 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
     });
     if (!minted) return;
     const t0 = performance.now();
-    setInFlightLabel('Proxying real HTTPS request to https://api.github.com/repos/keyrook/cryptgate…');
+    setInFlightLabel('Proxying real HTTPS request to https://registry.npmjs.org/@keyrook/passhold-cli/latest…');
     try {
-      const res = await fetch(`/g/${minted.gate.id}/repos/keyrook/cryptgate`, {
+      const res = await fetch(`/g/${minted.gate.id}/@keyrook/passhold-cli/latest`, {
         method: 'GET',
         headers: {
           Accept: 'application/json',
@@ -502,7 +504,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
       const body = await res.text();
       setLastCall({
         method: 'GET',
-        path: '/repos/keyrook/cryptgate',
+        path: '/@keyrook/passhold-cli/latest',
         status: res.status,
         verdict: res.headers.get('X-CryptGate-Verdict') || (res.ok ? 'ALLOWED' : 'BLOCKED'),
         redactions: res.headers.get('X-CryptGate-Redactions') || '0',
@@ -535,7 +537,9 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
 
   const handleDecideApproval = async (ticketId: string, decision: 'approve' | 'deny') => {
     if (!activeGate) return;
-    if (decision === 'approve') setApprovalsCount((n) => n + 1);
+    if (decision === 'approve') {
+      setApprovalsByGate((prev) => ({ ...prev, [activeGate.id]: (prev[activeGate.id] ?? 0) + 1 }));
+    }
     const res = await fetch(`/api/gates/${activeGate.id}/approvals/${ticketId}`, {
       method: 'POST',
       headers: {
@@ -707,9 +711,11 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
   };
 
   const sampleAllowedPath =
-    activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('github.com')
-      ? '/repos/keyrook/cryptgate'
-      : activeGate?.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42';
+    activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('npmjs.org')
+      ? '/@keyrook/passhold-cli/latest'
+      : activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('github.com')
+        ? '/repos/keyrook/cryptgate'
+        : activeGate?.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42';
 
   const sampleTraversalPath = `${
     activeGate?.allowedPaths[0]?.replace(/\*$/, '') || '/v1/customers/'
@@ -782,7 +788,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
             Hostile Echo
           </button>
           <button type="button" className="act act-quiet" onClick={() => applyPreset('github')}>
-            Live GitHub API
+            Live npm HTTPS
           </button>
           <button type="button" className="act act-quiet" onClick={() => applyPreset('redirect')}>
             302 Trap
@@ -1033,7 +1039,7 @@ export function LiveGateTab({ onTelemetryChange }: LiveGateTabProps): React.Reac
                 disabled={agentRunning || minting}
                 onClick={() => void handleOneClickGithubLive()}
               >
-                Call Real GitHub API (/repos/keyrook/cryptgate)
+                Call Real HTTPS API (npm @keyrook/passhold-cli)
               </button>
               <button
                 type="button"

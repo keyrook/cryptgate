@@ -297,7 +297,7 @@ export function LiveAirlockSchematic({
 
           <line x1="10" y1="102" x2="286" y2="102" stroke="var(--rule)" strokeWidth="1" />
           <text x="10" y="120" className="svg-k">
-            SECRET INJECTED ONLY HERE · ECDSA P-256 HASH-CHAINED
+            SECRET SEALED HERE · ECDSA P-256 SIGNED
           </text>
         </g>
 
