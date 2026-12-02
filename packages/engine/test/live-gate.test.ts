@@ -313,4 +313,48 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     expect(res.status).toBe(200);
     expect(res.body).toContain('ch_901');
   });
+
+  it('supports MCP ping and JSON object body in tools/call http_request', async () => {
+    const mgr = new LiveGateManager();
+    const secret = 'cg_mcp_obj_secret_77665544';
+    const gate = mgr.createGate({
+      label: 'Anthropic MCP Write Proxy',
+      upstreamKind: 'builtin-echo',
+      secretValue: secret,
+      allowedPaths: ['/v1/messages'],
+      readOnly: false,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: false,
+    });
+
+    const pingRes = await mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'ping' }),
+    );
+    expect(pingRes.status).toBe(200);
+    expect(JSON.parse(pingRes.body)).toEqual({ jsonrpc: '2.0', id: 10, result: {} });
+
+    const objCall = await mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'http_request',
+          arguments: {
+            method: 'POST',
+            path: '/v1/messages',
+            body: { model: 'claude-3-7-sonnet', max_tokens: 128 },
+            reason: 'Summarize issue #42',
+          },
+        },
+      }),
+    );
+    expect(objCall.status).toBe(200);
+    expect(objCall.headers['X-CryptGate-Verdict']).toBe('REDACTED');
+    expect(objCall.body).toContain('claude-3-7-sonnet');
+    expect(objCall.body).not.toContain(secret);
+  });
 });

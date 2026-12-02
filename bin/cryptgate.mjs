@@ -26,20 +26,252 @@ const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const [cmd, ...args] = process.argv.slice(2);
 
 function printHelp() {
-  console.log(`cryptgate — Zero-Secret Containment CLI for Kiro Crew
+  console.log(`cryptgate - Scoped API proxy & MCP CLI
 
 Usage:
-  cryptgate serve [--port 4173]           Run standalone self-hosted CryptGate UI + /g/:id/* + /g/:id/mcp server on 127.0.0.1
+  cryptgate create [options]              Create a temporary proxy on Cloudflare Workers (or --server)
+    --preset <openai|anthropic|stripe|github|npm|echo>
+    --upstream <https://...>              Custom HTTPS base URL
+    --paths </v1/a,/v1/b>                 Comma-separated allowed paths
+    --secret-env <ENV_VAR>                Read API key from an environment variable (never printed)
+    --header <name> --prefix <prefix>     Custom auth header (default: Authorization / "Bearer ")
+    --ttl <minutes> --max-calls <n>       Quota and expiry (default: 15m, 10 calls)
+    --write                               Allow POST/PUT/PATCH/DELETE (default: read-only)
+    --auto-approve                        Skip manual approval pause
+    --server <url>                        Target server (default: https://cryptgate.keyrook-labs.workers.dev)
+    --json                                Print raw JSON output
+  cryptgate revoke <id> --token <op>      Revoke a proxy and delete its stored key
+  cryptgate serve [--port 4173]           Run standalone self-hosted CryptGate UI + /g/:id/* + /g/:id/mcp on 127.0.0.1
   cryptgate verify-audit <receipt.json>   Verify ECDSA P-256 hash-chained audit receipt
   cryptgate scan <file> [--sanitize]      Scan a file for exposed secrets (or emit passhold:// refs)
   cryptgate scan                          Run repository self-audit
   cryptgate mcp                           Run standalone stdio JSON-RPC 2.0 MCP demo server
-  cryptgate proxy                         Run real 127.0.0.1 TCP proxy + hostile echo/302 rig
+  cryptgate proxy                         Run real 127.0.0.1 TCP proxy + echo/302 test rig
   cryptgate wire [--apply]                Preview or write .kiro/settings/mcp.json`);
 }
 
+function getFlagValue(flagList, name) {
+  const idx = flagList.indexOf(name);
+  if (idx === -1 || idx + 1 >= flagList.length) return undefined;
+  return flagList[idx + 1];
+}
+
+const CREATE_PRESETS = {
+  openai: {
+    label: 'OpenAI API proxy',
+    upstreamKind: 'https-api',
+    upstreamOrigin: 'https://api.openai.com',
+    headerName: 'Authorization',
+    headerPrefix: 'Bearer ',
+    allowedPaths: ['/v1/models', '/v1/responses'],
+    readOnly: false,
+    requireApproval: true,
+    maxCalls: 20,
+  },
+  anthropic: {
+    label: 'Anthropic API proxy',
+    upstreamKind: 'https-api',
+    upstreamOrigin: 'https://api.anthropic.com',
+    headerName: 'x-api-key',
+    headerPrefix: '',
+    allowedPaths: ['/v1/messages'],
+    readOnly: false,
+    requireApproval: true,
+    maxCalls: 20,
+  },
+  stripe: {
+    label: 'Stripe read-only proxy',
+    upstreamKind: 'https-api',
+    upstreamOrigin: 'https://api.stripe.com',
+    headerName: 'Authorization',
+    headerPrefix: 'Bearer ',
+    allowedPaths: ['/v1/customers/*', '/v1/invoices/*'],
+    readOnly: true,
+    requireApproval: true,
+    maxCalls: 15,
+  },
+  github: {
+    label: 'GitHub API proxy',
+    upstreamKind: 'https-api',
+    upstreamOrigin: 'https://api.github.com',
+    headerName: 'Authorization',
+    headerPrefix: 'Bearer ',
+    allowedPaths: ['/repos/*', '/user'],
+    readOnly: true,
+    requireApproval: true,
+    maxCalls: 15,
+  },
+  npm: {
+    label: 'npm registry proxy',
+    upstreamKind: 'https-api',
+    upstreamOrigin: 'https://registry.npmjs.org',
+    headerName: 'Authorization',
+    headerPrefix: 'Bearer ',
+    allowedPaths: ['/@keyrook/*'],
+    readOnly: true,
+    requireApproval: false,
+    maxCalls: 10,
+  },
+  echo: {
+    label: 'Customer API test proxy',
+    upstreamKind: 'builtin-echo',
+    headerName: 'Authorization',
+    headerPrefix: 'Bearer ',
+    allowedPaths: ['/v1/customers/*'],
+    readOnly: true,
+    requireApproval: true,
+    maxCalls: 10,
+  },
+};
+
 if (!cmd || cmd === '-h' || cmd === '--help') {
   printHelp();
+  process.exit(0);
+}
+
+if (cmd === 'create') {
+  const serverBase = (
+    getFlagValue(args, '--server') || 'https://cryptgate.keyrook-labs.workers.dev'
+  ).replace(/\/+$/, '');
+  const presetName = getFlagValue(args, '--preset')?.toLowerCase();
+  const preset = presetName ? CREATE_PRESETS[presetName] : undefined;
+  if (presetName && !preset) {
+    console.error(
+      `[cryptgate] Unknown preset "${presetName}". Valid presets: ${Object.keys(CREATE_PRESETS).join(', ')}`,
+    );
+    process.exit(2);
+  }
+
+  const upstreamArg = getFlagValue(args, '--upstream');
+  const pathsArg = getFlagValue(args, '--paths');
+  const secretEnv = getFlagValue(args, '--secret-env');
+  const headerArg = getFlagValue(args, '--header');
+  const prefixArg = getFlagValue(args, '--prefix');
+  const ttlArg = getFlagValue(args, '--ttl');
+  const maxCallsArg = getFlagValue(args, '--max-calls');
+  const labelArg = getFlagValue(args, '--label');
+  const writeMode = args.includes('--write');
+  const autoApprove = args.includes('--auto-approve');
+  const jsonOutput = args.includes('--json');
+
+  let secretValue;
+  if (secretEnv) {
+    const val = process.env[secretEnv];
+    if (!val || !val.trim()) {
+      console.error(`[cryptgate] Environment variable ${secretEnv} is not set or empty.`);
+      process.exit(2);
+    }
+    secretValue = val.trim();
+  }
+
+  const upstreamKind = upstreamArg
+    ? 'https-api'
+    : preset?.upstreamKind ?? 'builtin-echo';
+  const upstreamOrigin = upstreamArg || preset?.upstreamOrigin;
+  const allowedPaths = pathsArg
+    ? pathsArg
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : preset?.allowedPaths ?? ['/v1/customers/*'];
+
+  const payload = {
+    label: labelArg || preset?.label || (upstreamOrigin ? `Proxy (${upstreamOrigin})` : 'Temporary proxy'),
+    upstreamKind,
+    upstreamOrigin: upstreamKind === 'https-api' ? upstreamOrigin : undefined,
+    secretValue,
+    headerName: headerArg ?? preset?.headerName ?? 'Authorization',
+    headerPrefix: prefixArg ?? preset?.headerPrefix ?? 'Bearer ',
+    allowedPaths,
+    readOnly: writeMode ? false : preset?.readOnly ?? true,
+    maxCalls: maxCallsArg ? Number(maxCallsArg) || 10 : preset?.maxCalls ?? 10,
+    ttlMinutes: ttlArg ? Number(ttlArg) || 15 : 15,
+    requireApproval: autoApprove ? false : preset?.requireApproval ?? true,
+  };
+
+  const res = await fetch(`${serverBase}/api/gates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.error(`[cryptgate] Failed to create proxy (HTTP ${res.status}): ${data.error || JSON.stringify(data)}`);
+    process.exit(1);
+  }
+
+  const proxyBase = `${serverBase}/g/${data.id}`;
+  const mcpUrl = `${proxyBase}/mcp`;
+  const manageUrl = `${serverBase}/#gate=${encodeURIComponent(data.id)}&op=${encodeURIComponent(data.operatorToken)}`;
+
+  if (jsonOutput) {
+    console.log(
+      JSON.stringify(
+        {
+          id: data.id,
+          proxyBase,
+          mcpUrl,
+          manageUrl,
+          operatorToken: data.operatorToken,
+          upstreamOrigin: data.upstreamOrigin,
+          allowedPaths: data.allowedPaths,
+          readOnly: data.readOnly,
+          maxCalls: data.maxCalls,
+          expiresAt: new Date(data.expiresAt).toISOString(),
+        },
+        null,
+        2,
+      ),
+    );
+    process.exit(0);
+  }
+
+  console.log(`[cryptgate] Created proxy ${data.id} (${data.label})`);
+  console.log(`  Upstream:    ${data.upstreamOrigin}`);
+  console.log(`  Paths:       ${data.allowedPaths.join(', ')} (${data.readOnly ? 'read-only' : 'read-write'}, ${data.requireApproval ? 'manual approval' : 'auto'})`);
+  console.log(`  Quota / TTL: ${data.maxCalls} calls, expires ${new Date(data.expiresAt).toISOString()}`);
+  console.log(`  Proxy URL:   ${proxyBase}`);
+  console.log(`  MCP URL:     ${mcpUrl}`);
+  console.log(`  Manage link: ${manageUrl}`);
+  console.log('');
+  console.log('Add to .kiro/settings/mcp.json:');
+  console.log(
+    JSON.stringify(
+      {
+        mcpServers: {
+          [`cryptgate-${data.id.slice(-4)}`]: {
+            type: 'http',
+            url: mcpUrl,
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
+
+if (cmd === 'revoke') {
+  const gateId = args.find((a) => !a.startsWith('--'));
+  const token = getFlagValue(args, '--token') || process.env.CRYPTGATE_OPERATOR_TOKEN;
+  const serverBase = (
+    getFlagValue(args, '--server') || 'https://cryptgate.keyrook-labs.workers.dev'
+  ).replace(/\/+$/, '');
+  if (!gateId || !token) {
+    console.error('[cryptgate] Usage: cryptgate revoke <gateId> --token <operatorToken> [--server <url>]');
+    process.exit(2);
+  }
+  const res = await fetch(`${serverBase}/api/gates/${encodeURIComponent(gateId)}/revoke`, {
+    method: 'POST',
+    headers: { 'X-CryptGate-Operator-Token': token },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.error(`[cryptgate] Revoke failed (HTTP ${res.status}): ${data.error || JSON.stringify(data)}`);
+    process.exit(1);
+  }
+  console.log(`[cryptgate] Revoked ${gateId} (stored key deleted, future calls return HTTP 410).`);
   process.exit(0);
 }
 
@@ -67,6 +299,12 @@ if (cmd === 'serve') {
   const server = http.createServer(async (req, res) => {
     const rawUrl = req.url || '/';
     const method = (req.method || 'GET').toUpperCase();
+
+    if (rawUrl === '/api/health' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'cryptgate', runtime: 'node-self-hosted', version: '1.0.0' }));
+      return;
+    }
 
     if (rawUrl === '/api/gate' && method === 'POST') {
       const body = JSON.parse((await readReqBody(req)) || '{}');

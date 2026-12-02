@@ -1286,8 +1286,49 @@ export function LiveGateTab({
 
         {allGates.length > 0 && (
           <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
-            <div className="eyebrow" style={{ marginBottom: 8 }}>
-              Session proxies ({allGates.length})
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 8,
+              }}
+            >
+              <span className="eyebrow">Session proxies ({allGates.length})</span>
+              {allGates.some((g) => !g.revoked) && (
+                <button
+                  type="button"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    fontSize: 12,
+                    color: 'var(--vermilion)',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => {
+                    void (async () => {
+                      const tokenMap = readOperatorTokenMap();
+                      for (const g of allGates) {
+                        if (g.revoked) continue;
+                        const tok = tokenMap[g.id];
+                        if (!tok) continue;
+                        try {
+                          await fetch(`/api/gates/${g.id}/revoke`, {
+                            method: 'POST',
+                            headers: { 'X-CryptGate-Operator-Token': tok },
+                          });
+                        } catch {
+                          // Best-effort revoke
+                        }
+                      }
+                      await refreshGates(activeGate?.id);
+                    })();
+                  }}
+                >
+                  Revoke all
+                </button>
+              )}
             </div>
             {allGates.slice(0, 6).map((g) => (
               <button

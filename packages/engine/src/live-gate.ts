@@ -506,6 +506,66 @@ export class LiveGateManager {
     return this.snapshotOf(rec);
   }
 
+  /**
+   * Sweep expired gates: shred secrets from memory and SQLite even if no future
+   * request ever arrives for that gate, and prune stale expired/revoked records
+   * when total gate count exceeds the retention bound.
+   */
+  purgeExpiredSecrets(now = Date.now(), maxRetainedGates = 200): {
+    purgedSecrets: number;
+    prunedGates: number;
+    nextExpiryAt: number | null;
+  } {
+    let purgedSecrets = 0;
+    let prunedGates = 0;
+    let nextExpiryAt: number | null = null;
+
+    for (const rec of this.gates.values()) {
+      if (rec.expiresAt <= now) {
+        let dirty = false;
+        if (rec.secret !== null) {
+          rec.secret = null;
+          purgedSecrets += 1;
+          dirty = true;
+        }
+        if (rec.sessionApprovedUntil !== null) {
+          rec.sessionApprovedUntil = null;
+          dirty = true;
+        }
+        if (rec.pending.size > 0) {
+          for (const [ticketId, pending] of rec.pending.entries()) {
+            clearTimeout(pending.timer);
+            pending.resolve('deny');
+            rec.pending.delete(ticketId);
+          }
+        }
+        if (dirty) {
+          this.persistRecord(rec);
+        }
+      } else if (!rec.revoked && rec.secret !== null) {
+        if (nextExpiryAt === null || rec.expiresAt < nextExpiryAt) {
+          nextExpiryAt = rec.expiresAt;
+        }
+      }
+    }
+
+    if (this.gates.size > maxRetainedGates) {
+      const stale = Array.from(this.gates.values())
+        .filter((rec) => rec.revoked || rec.expiresAt <= now)
+        .sort((a, b) => a.createdAt - b.createdAt);
+      for (const rec of stale) {
+        if (this.gates.size <= maxRetainedGates) break;
+        this.gates.delete(rec.id);
+        this.persistChain = this.persistChain.then(async () => {
+          await this.persistence?.deleteGate(rec.id);
+        });
+        prunedGates += 1;
+      }
+    }
+
+    return { purgedSecrets, prunedGates, nextExpiryAt };
+  }
+
   async exportSignedReceipt(gateId: string): Promise<SignedAuditReceipt | null> {
     const rec = this.gates.get(gateId);
     if (!rec) return null;
@@ -932,6 +992,14 @@ export class LiveGateManager {
       return { status: 202, headers: baseHeaders, body: '' };
     }
 
+    if (rpc.method === 'ping') {
+      return {
+        status: 200,
+        headers: baseHeaders,
+        body: JSON.stringify({ jsonrpc: '2.0', id, result: {} }),
+      };
+    }
+
     if (rpc.method === 'tools/list') {
       return {
         status: 200,
@@ -957,7 +1025,9 @@ export class LiveGateManager {
                       type: 'string',
                       description: 'Path and optional query relative to the locked upstream origin (e.g. /v1/customers/cus_42).',
                     },
-                    body: { type: 'string' },
+                    body: {
+                      description: 'Optional request body (JSON string or JSON object for POST/PUT/PATCH).',
+                    },
                     reason: {
                       type: 'string',
                       description: 'Human-readable reason shown in the operator approval queue.',
@@ -1019,18 +1089,31 @@ export class LiveGateManager {
         const method = String(toolArgs.method ?? 'GET').toUpperCase() as HttpMethod;
         const rawPath = String(toolArgs.path ?? '/');
         const reason = String(toolArgs.reason ?? 'MCP tools/call http_request');
-        const body = typeof toolArgs.body === 'string' ? toolArgs.body : undefined;
+        const body =
+          typeof toolArgs.body === 'string'
+            ? toolArgs.body
+            : toolArgs.body !== undefined && toolArgs.body !== null
+              ? JSON.stringify(toolArgs.body)
+              : undefined;
+
+        const dispatchHeaders: Record<string, string> = {
+          ...clientHeaders,
+          'X-CryptGate-Reason': reason,
+          'User-Agent': clientHeaders['user-agent'] || 'KiroCrew-MCP-Client/1.0',
+        };
+        if (
+          body !== undefined &&
+          !Object.keys(dispatchHeaders).some((k) => k.toLowerCase() === 'content-type')
+        ) {
+          dispatchHeaders['Content-Type'] = 'application/json';
+        }
 
         const dispatch = await this.handleProxyCall(
           gateId,
           {
             method,
             rawPathAndQuery: rawPath,
-            headers: {
-              ...clientHeaders,
-              'X-CryptGate-Reason': reason,
-              'User-Agent': clientHeaders['user-agent'] || 'KiroCrew-MCP-Client/1.0',
-            },
+            headers: dispatchHeaders,
             body,
           },
           now,

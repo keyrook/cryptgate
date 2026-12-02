@@ -25,11 +25,21 @@ Requests are checked against your allowed paths and HTTP methods, optionally pau
 
 ```bash
 npm install
-npm test            # 41 Vitest tests (Worker DO, AES-GCM, MCP, approval body preview, SSRF, TOTP, ECDSA, CLI)
+npm test            # 43 Vitest tests (Worker DO, AES-GCM, alarm purge, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
 npm run typecheck   # TypeScript check across all workspaces
 npm run scan:self   # Secret scan across the repo
 npm run build       # Build engine, web app, and Kiro Crew UI
 npm run dev         # Local dev server at http://localhost:4173
+```
+
+## CLI usage
+
+Create a temporary proxy straight from your terminal without pasting secrets into a browser (reads the key from an environment variable, prints the proxy URL, MCP config, and private browser manage link):
+
+```bash
+node bin/cryptgate.mjs create --preset openai --secret-env OPENAI_API_KEY --ttl 15
+node bin/cryptgate.mjs create --preset echo
+node bin/cryptgate.mjs revoke <gateId> --token <operatorToken>
 ```
 
 Self-host the built server locally (no Cloudflare account needed):

@@ -49,7 +49,37 @@ export interface SqlStorageLike {
 export interface DurableObjectStateLike {
   storage?: {
     sql?: SqlStorageLike;
+    setAlarm?: (scheduledTime: number | Date) => Promise<void>;
   };
+}
+
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
+
+async function readLimitedText(
+  request: Request,
+  maxBytes = MAX_REQUEST_BODY_BYTES,
+): Promise<{ ok: true; text: string } | { ok: false; response: Response }> {
+  const contentLength = Number(request.headers.get('content-length') || '0');
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return {
+      ok: false,
+      response: jsonResponse(413, {
+        error: 'PAYLOAD_TOO_LARGE',
+        message: `Request body exceeds ${maxBytes} byte limit.`,
+      }),
+    };
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    return {
+      ok: false,
+      response: jsonResponse(413, {
+        error: 'PAYLOAD_TOO_LARGE',
+        message: `Request body exceeds ${maxBytes} byte limit.`,
+      }),
+    };
+  }
+  return { ok: true, text };
 }
 
 export interface WorkerEnv {
@@ -179,8 +209,10 @@ function jsonResponse(status: number, data: unknown): Response {
 export class GateCoordinator {
   private manager: LiveGateManager;
   private ready: Promise<void>;
+  private storage?: DurableObjectStateLike['storage'];
 
   constructor(ctx?: DurableObjectStateLike, env?: WorkerEnv) {
+    this.storage = ctx?.storage;
     const sql = ctx?.storage?.sql;
     if (!sql) {
       this.manager = new LiveGateManager();
@@ -277,7 +309,30 @@ export class GateCoordinator {
         }
       }
       manager.hydrateRecords(hydrated);
+      manager.purgeExpiredSecrets();
+      await manager.flushPersistence();
     })();
+  }
+
+  private async sweepAndScheduleAlarm(now = Date.now()): Promise<void> {
+    const { nextExpiryAt } = this.manager.purgeExpiredSecrets(now);
+    await this.manager.flushPersistence();
+    if (nextExpiryAt !== null && this.storage?.setAlarm) {
+      try {
+        await this.storage.setAlarm(nextExpiryAt + 1000);
+      } catch {
+        // Best-effort alarm scheduling
+      }
+    }
+  }
+
+  /**
+   * Cloudflare Durable Object alarm handler: wakes up right after a gate's TTL expires
+   * and shreds its AES-256-GCM secret from SQLite even if no future traffic arrives.
+   */
+  async alarm(now = Date.now()): Promise<void> {
+    await this.ready;
+    await this.sweepAndScheduleAlarm(now);
   }
 
   private checkOperator(gateId: string, request: Request): Response | null {
@@ -316,10 +371,12 @@ export class GateCoordinator {
       return jsonResponse(200, { gates: this.manager.listSnapshotsForTokens(tokens) });
     }
     if (path === '/api/gates' && method === 'POST') {
+      const bodyRes = await readLimitedText(request);
+      if (!bodyRes.ok) return bodyRes.response;
       try {
-        const input = (await request.json()) as CreateLiveGateInput;
+        const input = JSON.parse(bodyRes.text || '{}') as CreateLiveGateInput;
         const created = this.manager.createGate(input);
-        await this.manager.flushPersistence();
+        await this.sweepAndScheduleAlarm();
         return jsonResponse(201, created);
       } catch (err) {
         return jsonResponse(400, { error: err instanceof Error ? err.message : 'Invalid gate config' });
@@ -383,12 +440,13 @@ export class GateCoordinator {
         return new Response(null, { status: 204, headers: corsHeaders() });
       }
       if (method === 'POST') {
+        const bodyRes = await readLimitedText(request);
+        if (!bodyRes.ok) return bodyRes.response;
         const headers: Record<string, string> = {};
         request.headers.forEach((v, k) => {
           headers[k] = v;
         });
-        const rawBody = await request.text();
-        const result = await this.manager.handleMcpCall(mcpMatch[1]!, rawBody, headers);
+        const result = await this.manager.handleMcpCall(mcpMatch[1]!, bodyRes.text, headers);
         await this.manager.flushPersistence();
         return new Response(result.body, {
           status: result.status,
@@ -404,7 +462,12 @@ export class GateCoordinator {
       request.headers.forEach((v, k) => {
         headers[k] = v;
       });
-      const body = method === 'GET' || method === 'HEAD' ? undefined : await request.text();
+      let body: string | undefined;
+      if (method !== 'GET' && method !== 'HEAD') {
+        const bodyRes = await readLimitedText(request);
+        if (!bodyRes.ok) return bodyRes.response;
+        body = bodyRes.text;
+      }
       const result = await this.manager.handleProxyCall(proxyMatch[1]!, {
         method,
         rawPathAndQuery: `${proxyMatch[2] || '/'}${url.search}`,
@@ -427,11 +490,22 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    if (path === '/api/health' && request.method === 'GET') {
+      return jsonResponse(200, {
+        ok: true,
+        service: 'cryptgate',
+        runtime: 'cloudflare-workers-do-sqlite',
+        version: '1.0.0',
+      });
+    }
+
     // Stateless server-isolated proof (`POST /api/gate`)
     if (path === '/api/gate' && request.method === 'POST') {
+      const bodyRes = await readLimitedText(request);
+      if (!bodyRes.ok) return bodyRes.response;
       let body: ServerGateRequestBody;
       try {
-        body = (await request.json()) as ServerGateRequestBody;
+        body = JSON.parse(bodyRes.text || '{}') as ServerGateRequestBody;
       } catch {
         return jsonResponse(400, { error: 'Invalid JSON request body' });
       }

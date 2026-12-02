@@ -306,7 +306,7 @@ export function ArenaTab({
               <span className="spec-k">Result</span>
               <span className="spec-v">
                 {killSwitch ? 'KILL_SWITCH' : evaluation.reasonCode}
-                {evaluation.totalRedactions > 0 ? ` (${evaluation.totalRedactions} scrubbed)` : ''}
+                {evaluation.totalRedactions > 0 ? ` (${evaluation.totalRedactions})` : ''}
               </span>
             </div>
           </div>

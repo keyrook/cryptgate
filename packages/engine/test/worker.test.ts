@@ -525,4 +525,75 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(staticRes.status).toBe(200);
     expect(await staticRes.text()).toBe('static:/index.html');
   });
+
+  it('serves GET /api/health, rejects >1MiB bodies with 413, and shreds expired secrets on DO alarm()', async () => {
+    const sharedSql = createMockSqliteStorage();
+    let scheduledAlarm: number | Date | null = null;
+    const doState = {
+      storage: {
+        sql: sharedSql,
+        setAlarm: async (t: number | Date) => {
+          scheduledAlarm = t;
+        },
+      },
+    };
+    const coordinator = new GateCoordinator(doState);
+    const env = {
+      GATE_COORDINATOR: {
+        idFromName: () => 'default',
+        get: () => ({ fetch: (req: Request) => coordinator.fetch(req) }),
+      },
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    // 1. Health endpoint
+    const healthRes = await worker.fetch(new Request('https://cryptgate.example/api/health'), env);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { ok: boolean; service: string };
+    expect(health.ok).toBe(true);
+    expect(health.service).toBe('cryptgate');
+
+    // 2. Oversized >1MiB request body rejected with 413 PAYLOAD_TOO_LARGE
+    const hugeBody = 'x'.repeat(1024 * 1024 + 128);
+    const tooBigRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: hugeBody,
+      }),
+      env,
+    );
+    expect(tooBigRes.status).toBe(413);
+    expect(await tooBigRes.text()).toContain('PAYLOAD_TOO_LARGE');
+
+    // 3. Create 1-minute gate -> setAlarm scheduled -> alarm() after expiry shreds SQLite secret with zero traffic!
+    const secret = 'sk_live_alarm_shred_99887766';
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Alarm TTL Gate',
+          upstreamKind: 'builtin-echo',
+          secretValue: secret,
+          allowedPaths: ['/v1/*'],
+          readOnly: true,
+          maxCalls: 5,
+          ttlMinutes: 1,
+          requireApproval: false,
+        }),
+      }),
+      env,
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { id: string; expiresAt: number; operatorToken: string };
+    expect(scheduledAlarm).not.toBeNull();
+    expect(sharedSql.dumpLiveGatePayloads().get(created.id)).toContain('"alg":"AES-256-GCM"');
+
+    // Trigger Durable Object alarm right after TTL expiry (zero proxy requests made!)
+    await coordinator.alarm(created.expiresAt + 5000);
+    const rowAfterAlarm = sharedSql.dumpLiveGatePayloads().get(created.id) ?? '';
+    expect(rowAfterAlarm).toContain('"encryptedSecret":null');
+    expect(rowAfterAlarm).toContain('"secret":null');
+  });
 });
