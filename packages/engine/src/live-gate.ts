@@ -118,7 +118,7 @@ export interface PersistedLiveGateRecord {
 
 export interface LiveGatePersistenceAdapter {
   loadAll(): PersistedLiveGateRecord[];
-  saveGate(record: PersistedLiveGateRecord): void;
+  saveGate(record: PersistedLiveGateRecord): void | Promise<void>;
   deleteGate(gateId: string): void;
   loadAuditKeypair?(): SerializedAuditKeypair | null;
   saveAuditKeypair?(pair: SerializedAuditKeypair): void;
@@ -246,6 +246,7 @@ export class LiveGateManager {
   private auditKeyPromise: Promise<AuditKeyHandle> | null = null;
   private cachedKeyId: string | null = null;
   private signChain: Promise<void> = Promise.resolve();
+  private persistChain: Promise<void> = Promise.resolve();
 
   constructor(options?: {
     fetcher?: ExternalFetcher;
@@ -257,19 +258,29 @@ export class LiveGateManager {
     this.persistence = options?.persistence;
 
     if (this.persistence) {
-      const now = Date.now();
-      for (const stored of this.persistence.loadAll()) {
-        // Auto-prune very old expired gates (> 24h past expiry)
-        if (stored.expiresAt + 24 * 60 * 60_000 < now) {
-          this.persistence.deleteGate(stored.id);
-          continue;
-        }
-        this.gates.set(stored.id, {
-          ...stored,
-          pending: new Map(),
-        });
-      }
+      this.hydrateRecords(this.persistence.loadAll());
     }
+  }
+
+  hydrateRecords(records: PersistedLiveGateRecord[]): void {
+    const now = Date.now();
+    for (const stored of records) {
+      // Auto-prune very old expired gates (> 24h past expiry)
+      if (stored.expiresAt + 24 * 60 * 60_000 < now) {
+        this.persistence?.deleteGate(stored.id);
+        continue;
+      }
+      this.gates.set(stored.id, {
+        ...stored,
+        secret: stored.revoked || stored.expiresAt <= now ? null : stored.secret,
+        pending: new Map(),
+      });
+    }
+  }
+
+  async flushPersistence(): Promise<void> {
+    await this.signChain;
+    await this.persistChain;
   }
 
   private getAuditKey(): Promise<AuditKeyHandle> {
@@ -296,7 +307,22 @@ export class LiveGateManager {
   private persistRecord(rec: InternalGateRecord): void {
     if (!this.persistence) return;
     const { pending: _pending, ...serializable } = rec;
-    this.persistence.saveGate(serializable);
+    // Deep-clone mutable snapshot so concurrent mutations don't race async encryption
+    const snapshot: PersistedLiveGateRecord = {
+      ...serializable,
+      secret: serializable.secret ? { ...serializable.secret } : null,
+      allowedPaths: [...serializable.allowedPaths],
+      events: [...serializable.events],
+      auditEntries: [...serializable.auditEntries],
+    };
+    const next = this.persistChain.then(
+      () => this.persistence?.saveGate(snapshot),
+      () => this.persistence?.saveGate(snapshot),
+    );
+    this.persistChain = next.then(
+      () => {},
+      () => {},
+    );
   }
 
   private enqueueSignedAudit(
@@ -459,6 +485,9 @@ export class LiveGateManager {
     const rec = this.gates.get(gateId);
     if (!rec) return null;
     rec.revoked = true;
+    // Shred secret immediately from memory and persistent storage upon revocation
+    rec.secret = null;
+    rec.sessionApprovedUntil = null;
     for (const [ticketId, pending] of rec.pending.entries()) {
       clearTimeout(pending.timer);
       pending.resolve('deny');
@@ -471,7 +500,7 @@ export class LiveGateManager {
       verdict: 'BLOCKED',
       reasonCode: 'GATE_REVOKED',
       redactions: 0,
-      detail: 'Operator invoked immediate revocation kill-switch.',
+      detail: 'Operator invoked immediate revocation kill-switch (secret purged).',
     });
     return this.snapshotOf(rec);
   }
@@ -595,6 +624,10 @@ export class LiveGateManager {
     }
 
     if (rec.expiresAt <= now) {
+      if (rec.secret) {
+        rec.secret = null;
+        this.persistRecord(rec);
+      }
       return await makeBlocked(410, 'GATE_EXPIRED', 'This disposable gate TTL has expired.');
     }
 

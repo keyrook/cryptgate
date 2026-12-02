@@ -17,11 +17,18 @@ import {
  * Minimal in-memory SQL mock emulating Cloudflare Durable Object `ctx.storage.sql`
  * for the `live_gates` and `coordinator_meta` tables across cold restarts.
  */
-function createMockSqliteStorage(): SqlStorageLike {
+function createMockSqliteStorage(): SqlStorageLike & {
+  dumpLiveGatePayloads(): Map<string, string>;
+} {
   const liveGates = new Map<string, { id: string; expires_at: number; payload: string }>();
   const meta = new Map<string, string>();
 
   return {
+    dumpLiveGatePayloads() {
+      const out = new Map<string, string>();
+      for (const [k, v] of liveGates.entries()) out.set(k, v.payload);
+      return out;
+    },
     exec(query: string, ...bindings: unknown[]) {
       const sql = query.trim().replace(/\s+/g, ' ');
       if (sql.startsWith('CREATE TABLE')) {
@@ -42,13 +49,17 @@ function createMockSqliteStorage(): SqlStorageLike {
         liveGates.delete(id);
         return { toArray: () => [] };
       }
-      if (sql.startsWith("SELECT value FROM coordinator_meta WHERE key = 'audit_keypair_jwk'")) {
-        const val = meta.get('audit_keypair_jwk');
+      const metaSelect = sql.match(/^SELECT value FROM coordinator_meta WHERE key = '([^']+)'/);
+      if (metaSelect) {
+        const val = meta.get(metaSelect[1]!);
         return { toArray: () => (val ? [{ value: val }] : []) };
       }
-      if (sql.startsWith('INSERT OR REPLACE INTO coordinator_meta')) {
+      const metaInsert = sql.match(
+        /^INSERT OR REPLACE INTO coordinator_meta \(key, value\) VALUES \('([^']+)', \?\)/,
+      );
+      if (metaInsert) {
         const [value] = bindings as [string];
-        meta.set('audit_keypair_jwk', value);
+        meta.set(metaInsert[1]!, value);
         return { toArray: () => [] };
       }
       throw new Error(`Unsupported mock SQL: ${sql}`);
@@ -423,6 +434,69 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     );
     expect(postRes2.status).toBe(200);
     expect(postRes2.headers.get('X-CryptGate-Quota')).toBe('2/5');
+  });
+
+  it('encrypts secrets at-rest with AES-256-GCM in SQLite, survives restart, and shreds ciphertext on Revoke', async () => {
+    const sharedSql = createMockSqliteStorage();
+    const doState: DurableObjectStateLike = { storage: { sql: sharedSql } };
+    const env1 = createMockEnv(doState);
+    const sensitiveSecret = 'cg_aes_gcm_test_secret_778899+XYZ/00=';
+
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'AES-GCM At-Rest Gate',
+          upstreamKind: 'builtin-echo',
+          secretValue: sensitiveSecret,
+          allowedPaths: ['/v1/*'],
+          readOnly: true,
+          maxCalls: 5,
+          ttlMinutes: 15,
+          requireApproval: false,
+        }),
+      }),
+      env1,
+    );
+    const created = (await createRes.json()) as { id: string; operatorToken: string; hasSecret: boolean };
+    expect(created.hasSecret).toBe(true);
+
+    // 1. Inspect RAW SQLite storage: plaintext secret MUST NEVER appear on disk, only AES-256-GCM envelope!
+    const rawRowBefore = sharedSql.dumpLiveGatePayloads().get(created.id) ?? '';
+    expect(rawRowBefore).not.toContain(sensitiveSecret);
+    expect(rawRowBefore).toContain('"alg":"AES-256-GCM"');
+    expect(rawRowBefore).toContain('"secret":null');
+
+    // 2. Cold restart Durable Object -> decrypted secret still injects & scrubs cleanly!
+    const env2 = createMockEnv(doState);
+    const callAfterRestart = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/check`, { method: 'GET' }),
+      env2,
+    );
+    expect(callAfterRestart.status).toBe(200);
+    expect(callAfterRestart.headers.get('X-CryptGate-Verdict')).toBe('REDACTED');
+    const bodyAfterRestart = await callAfterRestart.text();
+    expect(bodyAfterRestart).not.toContain(sensitiveSecret);
+    expect(bodyAfterRestart).toContain('[REDACTED:');
+
+    // 3. Revoke gate -> secret ciphertext is SHREDDED immediately from SQLite & hasSecret becomes false!
+    const revRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/revoke`, {
+        method: 'POST',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env2,
+    );
+    expect(revRes.status).toBe(200);
+    const revSnap = (await revRes.json()) as { revoked: boolean; hasSecret: boolean };
+    expect(revSnap.revoked).toBe(true);
+    expect(revSnap.hasSecret).toBe(false);
+
+    const rawRowAfter = sharedSql.dumpLiveGatePayloads().get(created.id) ?? '';
+    expect(rawRowAfter).not.toContain(sensitiveSecret);
+    expect(rawRowAfter).toContain('"encryptedSecret":null');
+    expect(rawRowAfter).toContain('"secret":null');
   });
 
   it('serves stateless /api/gate signed receipts and static ASSETS fallback', async () => {

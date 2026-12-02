@@ -133,6 +133,8 @@ export function LiveGateTab({
   const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp' | 'sdk'>('curl');
   const [approvalsByGate, setApprovalsByGate] = useState<Record<string, number>>({});
   const [copiedCurl, setCopiedCurl] = useState(false);
+  const [copiedOpLink, setCopiedOpLink] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [receiptCheck, setReceiptCheck] = useState<{
     state: 'idle' | 'ok' | 'error';
     message: string;
@@ -219,9 +221,21 @@ export function LiveGateTab({
     }
   }, []);
 
-  // Load existing gates owned by this browser session on mount
+  // Load existing gates owned by this browser session on mount (and import `#gate=...&op=...` Operator Magic Links!)
   useEffect(() => {
-    void refreshGates();
+    let focusGateId: string | undefined;
+    if (typeof window !== 'undefined' && window.location.hash.includes('op=')) {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const hGate = hashParams.get('gate')?.trim();
+      const hOp = hashParams.get('op')?.trim();
+      if (hGate && hOp && hGate.startsWith('cg_') && hOp.startsWith('op_')) {
+        saveOperatorToken(hGate, hOp);
+        focusGateId = hGate;
+        // Immediately scrub operatorToken out of the address bar & browser history
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      }
+    }
+    void refreshGates(focusGateId);
   }, [refreshGates]);
 
   // Apply handoff preset when user clicks "Seal into Live Gate ->" from 03 Scanner
@@ -895,6 +909,20 @@ export function LiveGateTab({
   const activeSnippet =
     snippetTab === 'curl' ? curlCommand : snippetTab === 'mcp' ? kiroMcpSnippet : sdkSnippet;
 
+  const handleCopyOperatorLink = async () => {
+    if (!activeGate) return;
+    const tok = getOperatorToken(activeGate.id);
+    if (!tok) return;
+    const magicUrl = `${originBase}/#gate=${encodeURIComponent(activeGate.id)}&op=${encodeURIComponent(tok)}`;
+    try {
+      await navigator.clipboard.writeText(magicUrl);
+      setCopiedOpLink(true);
+      window.setTimeout(() => setCopiedOpLink(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
   const handleCopyCurl = async () => {
     if (!activeSnippet) return;
     try {
@@ -944,18 +972,6 @@ export function LiveGateTab({
 
         <form onSubmit={(e) => void handleMintGate(e)} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
           <div>
-            <label className="field-label" htmlFor="gate-label">
-              Gate Label
-            </label>
-            <input
-              id="gate-label"
-              className="text-input"
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-
-          <div>
             <label className="field-label" htmlFor="gate-kind">
               Upstream Target
             </label>
@@ -987,56 +1003,8 @@ export function LiveGateTab({
           )}
 
           <div>
-            <label className="field-label" htmlFor="gate-auth-scheme">
-              Auth Header Injection
-            </label>
-            <select
-              id="gate-auth-scheme"
-              className="text-input"
-              value={authScheme}
-              onChange={(e) =>
-                setAuthScheme(e.target.value as 'bearer' | 'anthropic' | 'x-api-key' | 'custom')
-              }
-            >
-              <option value="bearer">Authorization: Bearer &lt;secret&gt; (OpenAI / Stripe / GitHub)</option>
-              <option value="anthropic">x-api-key: &lt;secret&gt; (Anthropic Claude)</option>
-              <option value="x-api-key">X-API-Key: &lt;secret&gt; (SaaS / REST)</option>
-              <option value="custom">Custom Header Name &amp; Prefix</option>
-            </select>
-          </div>
-
-          {authScheme === 'custom' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
-                <label className="field-label" htmlFor="gate-hdr-name">
-                  Header Name
-                </label>
-                <input
-                  id="gate-hdr-name"
-                  className="text-input"
-                  value={customHeaderName}
-                  onChange={(e) => setCustomHeaderName(e.target.value)}
-                  placeholder="X-API-Key"
-                />
-              </div>
-              <div>
-                <label className="field-label" htmlFor="gate-hdr-prefix">
-                  Prefix (optional)
-                </label>
-                <input
-                  id="gate-hdr-prefix"
-                  className="text-input"
-                  value={customHeaderPrefix}
-                  onChange={(e) => setCustomHeaderPrefix(e.target.value)}
-                  placeholder="Token "
-                />
-              </div>
-            </div>
-          )}
-
-          <div>
             <label className="field-label" htmlFor="gate-secret">
-              Server-Sealed Secret ({resolvedHeaderName} — wiped on mint)
+              Sealed Secret ({resolvedHeaderName} · AES-256-GCM, purged on revoke)
             </label>
             <input
               id="gate-secret"
@@ -1071,68 +1039,163 @@ export function LiveGateTab({
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <div>
-              <label className="field-label" htmlFor="gate-max">
-                Max Calls
-              </label>
-              <input
-                id="gate-max"
-                type="number"
-                min={1}
-                max={200}
-                className="text-input"
-                value={maxCalls}
-                onChange={(e) => setMaxCalls(Number(e.target.value) || 10)}
-              />
-            </div>
-            <div>
-              <label className="field-label" htmlFor="gate-ttl">
-                TTL (Minutes)
-              </label>
-              <input
-                id="gate-ttl"
-                type="number"
-                min={1}
-                max={120}
-                className="text-input"
-                value={ttlMinutes}
-                onChange={(e) => setTtlMinutes(Number(e.target.value) || 15)}
-              />
-            </div>
-          </div>
-
-          <label
+          {/* Collapsible Scope & Auth Options keeps the primary Mint form clean and scannable */}
+          <button
+            type="button"
+            className="act act-quiet"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7,
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11.5,
-              cursor: 'pointer',
+              justifyContent: 'space-between',
+              display: 'flex',
+              width: '100%',
+              height: 'auto',
+              padding: '7px 10px',
+              textAlign: 'left',
+              fontSize: 11,
             }}
+            onClick={() => setShowAdvanced((v) => !v)}
           >
-            <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
-            Read-only (GET / HEAD / OPTIONS)
-          </label>
+            <span>Scope &amp; Auth Options {showAdvanced ? '▴' : '▾'}</span>
+            <span style={{ color: 'var(--ink-3)' }}>
+              {maxCalls} calls · {ttlMinutes}m · {readOnly ? 'RO' : 'RW'} ·{' '}
+              {requireApproval ? 'approval' : 'auto'}
+            </span>
+          </button>
 
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 7,
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11.5,
-              cursor: 'pointer',
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={requireApproval}
-              onChange={(e) => setRequireApproval(e.target.checked)}
-            />
-            Pause live HTTP calls for operator approval
-          </label>
+          {showAdvanced && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                padding: '10px 11px',
+                border: '1px solid var(--rule)',
+                background: 'var(--surface)',
+              }}
+            >
+              <div>
+                <label className="field-label" htmlFor="gate-label">
+                  Gate Label
+                </label>
+                <input
+                  id="gate-label"
+                  className="text-input"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="gate-auth-scheme">
+                  Auth Header Injection
+                </label>
+                <select
+                  id="gate-auth-scheme"
+                  className="text-input"
+                  value={authScheme}
+                  onChange={(e) =>
+                    setAuthScheme(e.target.value as 'bearer' | 'anthropic' | 'x-api-key' | 'custom')
+                  }
+                >
+                  <option value="bearer">Authorization: Bearer &lt;secret&gt; (OpenAI / Stripe / GitHub)</option>
+                  <option value="anthropic">x-api-key: &lt;secret&gt; (Anthropic Claude)</option>
+                  <option value="x-api-key">X-API-Key: &lt;secret&gt; (SaaS / REST)</option>
+                  <option value="custom">Custom Header Name &amp; Prefix</option>
+                </select>
+              </div>
+
+              {authScheme === 'custom' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div>
+                    <label className="field-label" htmlFor="gate-hdr-name">
+                      Header Name
+                    </label>
+                    <input
+                      id="gate-hdr-name"
+                      className="text-input"
+                      value={customHeaderName}
+                      onChange={(e) => setCustomHeaderName(e.target.value)}
+                      placeholder="X-API-Key"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="gate-hdr-prefix">
+                      Prefix (optional)
+                    </label>
+                    <input
+                      id="gate-hdr-prefix"
+                      className="text-input"
+                      value={customHeaderPrefix}
+                      onChange={(e) => setCustomHeaderPrefix(e.target.value)}
+                      placeholder="Token "
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label className="field-label" htmlFor="gate-max">
+                    Max Calls
+                  </label>
+                  <input
+                    id="gate-max"
+                    type="number"
+                    min={1}
+                    max={200}
+                    className="text-input"
+                    value={maxCalls}
+                    onChange={(e) => setMaxCalls(Number(e.target.value) || 10)}
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="gate-ttl">
+                    TTL (Minutes)
+                  </label>
+                  <input
+                    id="gate-ttl"
+                    type="number"
+                    min={1}
+                    max={120}
+                    className="text-input"
+                    value={ttlMinutes}
+                    onChange={(e) => setTtlMinutes(Number(e.target.value) || 15)}
+                  />
+                </div>
+              </div>
+
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11.5,
+                  cursor: 'pointer',
+                }}
+              >
+                <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
+                Read-only (GET / HEAD / OPTIONS)
+              </label>
+
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11.5,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={requireApproval}
+                  onChange={(e) => setRequireApproval(e.target.checked)}
+                />
+                Pause live HTTP calls for operator approval
+              </label>
+            </div>
+          )}
 
           {mintError && (
             <div className="verdict-strip possessed" style={{ margin: 0 }}>
@@ -1383,7 +1446,7 @@ export function LiveGateTab({
                   </div>
                   <h2 className="case-h2">{activeGate.label}</h2>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span
                     className={`rubber-stamp ${
                       gateState === 'ACTIVE' ? 'ALLOWED' : 'BLOCKED'
@@ -1391,6 +1454,14 @@ export function LiveGateTab({
                   >
                     {gateState} · {activeGate.callsUsed}/{activeGate.maxCalls}
                   </span>
+                  <button
+                    type="button"
+                    className="act act-quiet"
+                    title="Copy hash-fragment Operator Magic Link (#gate=...&op=...) to approve or revoke this gate from another device or tab"
+                    onClick={() => void handleCopyOperatorLink()}
+                  >
+                    {copiedOpLink ? 'Copied Operator Link' : 'Operator Link'}
+                  </button>
                   {!activeGate.revoked && (
                     <button type="button" className="act act-danger" onClick={() => void handleRevoke()}>
                       Revoke Gate
