@@ -167,76 +167,33 @@ export function CrewBridgeTab(): React.ReactElement {
 
   return (
     <div>
-      {/* Visual SVG 4-Tier System Topology */}
-      <div className="topo-wrap">
-        <div className="section-bar" style={{ marginBottom: 8 }}>
-          <span className="eyebrow">System Topology · Kiro Crew × Passhold MCP × CryptGate</span>
-          <span className="eyebrow" style={{ color: probeStatus.state === 'ok' ? 'var(--forest)' : 'var(--ink-3)' }}>
-            LOCAL LOOPBACK: {probeStatus.state.toUpperCase()}
-          </span>
+      <div className="arch-strip">
+        <div className="arch-cell">
+          <span className="spec-k">Kiro Crew app</span>
+          <h4>app.json + agents</h4>
+          <p>Packages agents, skills, nightly audit cron, and embeddable UI.</p>
         </div>
-        <svg viewBox="0 0 920 112" className="airlock-svg" role="img" aria-label="CryptGate system topology">
-          <defs>
-            <marker id="topo-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--ink)" />
-            </marker>
-          </defs>
-          {[
-            { x: 6, num: '01', title: 'Kiro Crew App', sub: 'app.json · agents · skills · ui' },
-            { x: 238, num: '02', title: 'MCP / Proxy Runtime', sub: '@keyrook/passhold-cli (127.0.0.1)' },
-            { x: 470, num: '03', title: 'CryptGate Kernel', sub: 'allowlist · 7-enc scrub · ECDSA' },
-            { x: 702, num: '04', title: 'Sealed Upstreams', sub: 'Stripe · GitHub · Cloudflare · 2FA' },
-          ].map((node, idx) => (
-            <g key={node.num} transform={`translate(${node.x}, 10)`}>
-              <rect x="3" y="3" width="204" height="86" fill="var(--rule)" opacity="0.55" />
-              <rect
-                x="0"
-                y="0"
-                width="204"
-                height="86"
-                fill="var(--surface)"
-                stroke={idx === 1 && probeStatus.state === 'ok' ? 'var(--forest)' : 'var(--ink)'}
-                strokeWidth="1.5"
-              />
-              <rect x="0" y="0" width="204" height="22" fill="var(--paper-alt)" stroke="var(--ink)" strokeWidth="1.2" />
-              <text x="10" y="15" className="svg-k">STAGE {node.num}</text>
-              <circle
-                cx="190"
-                cy="11"
-                r="4"
-                fill={
-                  idx === 1
-                    ? probeStatus.state === 'ok'
-                      ? 'var(--forest)'
-                      : probeStatus.state === 'blocked'
-                        ? 'var(--vermilion)'
-                        : 'var(--ochre)'
-                    : 'var(--forest)'
-                }
-              />
-              <text x="10" y="48" className="svg-title">{node.title}</text>
-              <text x="10" y="68" className="svg-sub">{node.sub}</text>
-              {idx < 3 && (
-                <line
-                  x1="204"
-                  y1="43"
-                  x2="230"
-                  y2="43"
-                  stroke="var(--ink)"
-                  strokeWidth="1.5"
-                  markerEnd="url(#topo-arr)"
-                />
-              )}
-            </g>
-          ))}
-        </svg>
+        <div className="arch-cell">
+          <span className="spec-k">Local runtime</span>
+          <h4>Passhold MCP</h4>
+          <p>Runs locally over loopback (127.0.0.1) with @keyrook/passhold-cli.</p>
+        </div>
+        <div className="arch-cell">
+          <span className="spec-k">Security kernel</span>
+          <h4>@cryptgate/engine</h4>
+          <p>Host/path allowlist, 7-encoding scrubbing, and ECDSA P-256 signing.</p>
+        </div>
+        <div className="arch-cell">
+          <span className="spec-k">Upstreams</span>
+          <h4>HTTPS APIs</h4>
+          <p>Injects secrets only at dispatch time for Stripe, GitHub, OpenAI, etc.</p>
+        </div>
       </div>
 
-      <div className="two-pane">
-        {/* Left: Manifest Inspector */}
+      <div className="two-pane" style={{ borderRadius: '0 0 8px 8px' }}>
         <section className="pane">
           <div className="section-bar">
-            <span className="eyebrow">Kiro Crew &amp; .kiro/ Manifest Inspector</span>
+            <span className="eyebrow">Workspace manifest files</span>
           </div>
 
           <div className="subnav">

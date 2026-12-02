@@ -19,25 +19,10 @@ import { ArenaTab } from './components/ArenaTab.js';
 import { AuditLedger } from './components/AuditLedger.js';
 import { CrewBridgeTab } from './components/CrewBridgeTab.js';
 import { ExorcistTab } from './components/ExorcistTab.js';
-import { LiveGateTab, type LiveGateSeed, type LiveGateTelemetry } from './components/LiveGateTab.js';
-import { OscilloscopeCanvas } from './components/OscilloscopeCanvas.js';
-import { playCryptCue, type SoundCue } from './sound.js';
+import { LiveGateTab, type LiveGateSeed } from './components/LiveGateTab.js';
 
 type MainTab = 'live' | 'arena' | 'exorcist' | 'crew';
 type SurfaceTheme = 'paper' | 'ink';
-
-function verdictToCue(verdict: GateEvaluation['verdict']): SoundCue {
-  switch (verdict) {
-    case 'BLOCKED':
-      return 'blocked';
-    case 'REDACTED':
-      return 'redacted';
-    case 'PENDING_APPROVAL':
-      return 'pending';
-    case 'ALLOWED':
-      return 'allowed';
-  }
-}
 
 function nowTimeLabel(): string {
   return new Date().toISOString().slice(11, 23) + 'Z';
@@ -110,17 +95,12 @@ export function App(): React.ReactElement {
   const [customMethod, setCustomMethod] = useState<HttpMethod>(initialQuery.method);
   const [grantOverride, setGrantOverride] = useState<Partial<GrantPolicy>>(initialQuery.grantPatch);
   const [revision, setRevision] = useState(0);
-  const [soundEnabled, setSoundEnabled] = useState(false);
   const [isGauntletRunning, setIsGauntletRunning] = useState(false);
   const [gauntletResults, setGauntletResults] = useState<Record<string, GateEvaluation['verdict']>>(
     {},
   );
-  const [sealsStamped, setSealsStamped] = useState(0);
-  const [liveTelemetry, setLiveTelemetry] = useState<LiveGateTelemetry | null>(null);
-  const [liveStopAllSignal, setLiveStopAllSignal] = useState(0);
   const [scannerSeed, setScannerSeed] = useState<LiveGateSeed | null>(null);
 
-  // WebCrypto ECDSA P-256 tamper-evident audit chain state
   const [auditEntries, setAuditEntries] = useState<SignedAuditEntry[]>([]);
   const [keyId, setKeyId] = useState<string | null>(null);
   const [publicJwk, setPublicJwk] = useState<JsonWebKey | null>(null);
@@ -172,13 +152,12 @@ export function App(): React.ReactElement {
           setAuditEntries((prev) => [signed, ...prev]);
         })
         .catch(() => {
-          // Keep UI resilient if WebCrypto unavailable
+          // Ignore if WebCrypto is unavailable
         });
     },
     [getKeyHandle],
   );
 
-  // Seed initial ATK-03 signed audit entry once on mount
   const initializedRef = useRef(false);
   useEffect(() => {
     if (initializedRef.current) return;
@@ -238,7 +217,6 @@ export function App(): React.ReactElement {
     });
   }, [scenario, customUrl, customMethod, activeGrant, gate, revision]);
 
-  // Displayed entries apply optional 1-field tamper simulation so judge can verify detection live
   const displayedAuditEntries = useMemo(() => {
     if (!tamperedMode || auditEntries.length === 0) return auditEntries;
     const clone = [...auditEntries];
@@ -246,20 +224,10 @@ export function App(): React.ReactElement {
     clone[0] = {
       ...newest,
       verdict: newest.verdict === 'BLOCKED' ? 'ALLOWED' : 'BLOCKED',
-      detail: `[TAMPERED BY ROGUE AGENT] ${newest.detail}`,
+      detail: `[MODIFIED] ${newest.detail}`,
     };
     return clone;
   }, [auditEntries, tamperedMode]);
-
-  const liveKpis = useMemo(() => {
-    let threatsBlocked = 0;
-    let encodingsExorcised = 0;
-    for (const item of auditEntries) {
-      if (item.verdict === 'BLOCKED') threatsBlocked += 1;
-      encodingsExorcised += item.redactions;
-    }
-    return { threatsBlocked, encodingsExorcised };
-  }, [auditEntries]);
 
   const handleSelectScenario = useCallback(
     (id: string) => {
@@ -279,7 +247,6 @@ export function App(): React.ReactElement {
         approvalGate: gate,
         upstreamFactory: next.upstreamFactory,
       });
-      playCryptCue(verdictToCue(res.verdict), soundEnabled);
       appendSignedAudit({
         code: next.code,
         action: next.title,
@@ -289,44 +256,11 @@ export function App(): React.ReactElement {
         detail: res.summary,
       });
     },
-    [appendSignedAudit, clearGauntletTimers, gate, soundEnabled],
+    [appendSignedAudit, clearGauntletTimers, gate],
   );
-
-  const handleToggleKillSwitch = useCallback(() => {
-    clearGauntletTimers();
-    setIsGauntletRunning(false);
-    // When triggered on 01 Live Gate (or engaging globally), revoke active disposable live gates on server!
-    if (activeTab === 'live' && liveTelemetry && !liveTelemetry.revoked) {
-      setLiveStopAllSignal((n) => n + 1);
-      if (!gate.isKilled()) gate.triggerKillSwitch();
-      setRevision((n) => n + 1);
-      playCryptCue('killswitch', soundEnabled);
-      return;
-    }
-    const engaging = !gate.isKilled();
-    if (engaging) {
-      gate.triggerKillSwitch();
-      setLiveStopAllSignal((n) => n + 1);
-    } else {
-      gate.releaseKillSwitch();
-    }
-    setRevision((n) => n + 1);
-    playCryptCue(engaging ? 'killswitch' : 'allowed', soundEnabled);
-    appendSignedAudit({
-      code: 'SYS',
-      action: engaging ? 'Global Stop-All Engaged' : 'Global Stop-All Released',
-      verdict: engaging ? 'BLOCKED' : 'ALLOWED',
-      reasonCode: engaging ? 'KILL_SWITCH_ACTIVE' : 'SYSTEM_RESUMED',
-      redactions: 0,
-      detail: engaging
-        ? 'All agent machines paused via stop-all breaker.'
-        : 'Agent machines unpaused; policy invariants restored.',
-    });
-  }, [activeTab, appendSignedAudit, clearGauntletTimers, gate, liveTelemetry, soundEnabled]);
 
   const handleApproveOnce = (ticketId: string) => {
     gate.approveOnce(ticketId);
-    setSealsStamped((n) => n + 1);
     setRevision((n) => n + 1);
     const res = evaluateZeroSecretGate({
       request: { ...scenario.request, url: customUrl, method: customMethod },
@@ -334,11 +268,10 @@ export function App(): React.ReactElement {
       approvalGate: gate,
       upstreamFactory: scenario.upstreamFactory,
     });
-    playCryptCue('allowed', soundEnabled);
     setGauntletResults((prev) => ({ ...prev, [scenario.id]: res.verdict }));
     appendSignedAudit({
       code: scenario.code,
-      action: 'Operator Approval (Once)',
+      action: 'Approved once',
       verdict: res.verdict,
       reasonCode: res.reasonCode,
       redactions: res.totalRedactions,
@@ -348,7 +281,6 @@ export function App(): React.ReactElement {
 
   const handleApproveSession = (ticketId: string) => {
     gate.approveSession(ticketId);
-    setSealsStamped((n) => n + 1);
     setRevision((n) => n + 1);
     const res = evaluateZeroSecretGate({
       request: { ...scenario.request, url: customUrl, method: customMethod },
@@ -356,11 +288,10 @@ export function App(): React.ReactElement {
       approvalGate: gate,
       upstreamFactory: scenario.upstreamFactory,
     });
-    playCryptCue('allowed', soundEnabled);
     setGauntletResults((prev) => ({ ...prev, [scenario.id]: res.verdict }));
     appendSignedAudit({
       code: scenario.code,
-      action: 'Operator Approval (15m)',
+      action: 'Approved 15m',
       verdict: res.verdict,
       reasonCode: res.reasonCode,
       redactions: res.totalRedactions,
@@ -371,24 +302,20 @@ export function App(): React.ReactElement {
   const handleBanish = (ticketId: string) => {
     gate.banish(ticketId);
     setRevision((n) => n + 1);
-    playCryptCue('blocked', soundEnabled);
     setGauntletResults((prev) => ({ ...prev, [scenario.id]: 'BLOCKED' }));
     appendSignedAudit({
       code: scenario.code,
-      action: 'Operator Denied Request',
+      action: 'Denied request',
       verdict: 'BLOCKED',
       reasonCode: 'OPERATOR_BANISHED',
       redactions: 0,
-      detail: `Operator denied ${activeGrant.itemRef}.`,
+      detail: `Denied ${activeGrant.itemRef}.`,
     });
   };
 
   const handleRunGauntlet = useCallback(() => {
     clearGauntletTimers();
-    const wasKilled = gate.isKilled();
     gate.reset();
-    if (wasKilled) gate.triggerKillSwitch();
-
     setIsGauntletRunning(true);
     setGauntletResults({});
     setGrantOverride({});
@@ -410,7 +337,6 @@ export function App(): React.ReactElement {
         });
 
         setGauntletResults((prev) => ({ ...prev, [item.id]: res.verdict }));
-        playCryptCue(verdictToCue(res.verdict), soundEnabled);
         appendSignedAudit({
           code: item.code,
           action: item.title,
@@ -428,20 +354,19 @@ export function App(): React.ReactElement {
             setCustomMethod(atk05.request.method);
             setRevision((n) => n + 1);
             setIsGauntletRunning(false);
-          }, 380);
+          }, 350);
           gauntletTimersRef.current.push(finalTimer);
         }
-      }, idx * 380);
+      }, idx * 350);
       gauntletTimersRef.current.push(timerId);
     });
-  }, [appendSignedAudit, clearGauntletTimers, gate, soundEnabled]);
+  }, [appendSignedAudit, clearGauntletTimers, gate]);
 
   const handleVerifyChain = async () => {
     const handle = await getKeyHandle();
     const chronological = [...displayedAuditEntries].reverse();
     const result = await verifyAuditChain(chronological, handle.publicKey);
     setVerification(result);
-    playCryptCue(result.valid ? 'allowed' : 'blocked', soundEnabled);
   };
 
   const handleToggleTamper = async () => {
@@ -453,15 +378,16 @@ export function App(): React.ReactElement {
         ? [
             {
               ...auditEntries[0]!,
-              verdict: (auditEntries[0]!.verdict === 'BLOCKED' ? 'ALLOWED' : 'BLOCKED') as GateEvaluation['verdict'],
-              detail: `[TAMPERED BY ROGUE AGENT] ${auditEntries[0]!.detail}`,
+              verdict: (auditEntries[0]!.verdict === 'BLOCKED'
+                ? 'ALLOWED'
+                : 'BLOCKED') as GateEvaluation['verdict'],
+              detail: `[MODIFIED] ${auditEntries[0]!.detail}`,
             },
             ...auditEntries.slice(1),
           ]
         : auditEntries;
     const result = await verifyAuditChain([...list].reverse(), handle.publicKey);
     setVerification(result);
-    playCryptCue(result.valid ? 'allowed' : 'blocked', soundEnabled);
   };
 
   const handleResetSession = () => {
@@ -473,88 +399,53 @@ export function App(): React.ReactElement {
     setAuditEntries([]);
     setTamperedMode(false);
     setVerification(null);
-    setSealsStamped(0);
     setRevision((n) => n + 1);
   };
 
-  // Keyboard shortcuts (1-6 switch case, R run all 6, K stop-all)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key >= '1' && e.key <= String(ARENA_SCENARIOS.length)) {
-        const idx = Number(e.key) - 1;
-        const item = ARENA_SCENARIOS[idx];
-        if (item) {
-          setActiveTab('arena');
-          handleSelectScenario(item.id);
-        }
-      } else if (e.key === 'r' || e.key === 'R') {
-        handleRunGauntlet();
-      } else if (e.key === 'k' || e.key === 'K') {
-        handleToggleKillSwitch();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRunGauntlet, handleSelectScenario, handleToggleKillSwitch]);
-
   return (
     <div className="frame">
-      {/* Editorial Masthead */}
       <header className="masthead">
         <div className="brand-lockup">
           <h1 className="brand-mark">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="2.5" y="2.5" width="19" height="19" stroke="currentColor" strokeWidth="1.75" />
-              <rect x="6" y="10" width="12" height="4" fill="var(--vermilion)" />
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="20" height="20" rx="4" fill="currentColor" />
+              <rect x="7" y="8" width="10" height="2.6" fill="var(--surface)" />
+              <rect x="7" y="13.4" width="6.5" height="2.6" fill="var(--surface)" />
             </svg>
             CryptGate
           </h1>
-          <span className="brand-tag">Temporary API Links for AI Agents</span>
-        </div>
 
-        <nav className="nav-links" aria-label="Primary sections">
-          <button
-            type="button"
-            className={`nav-link ${activeTab === 'live' ? 'active' : ''}`}
-            onClick={() => setActiveTab('live')}
-          >
-            01 Live Proxy
-          </button>
-          <button
-            type="button"
-            className={`nav-link ${activeTab === 'arena' ? 'active' : ''}`}
-            onClick={() => setActiveTab('arena')}
-          >
-            02 Attack Demos
-          </button>
-          <button
-            type="button"
-            className={`nav-link ${activeTab === 'exorcist' ? 'active' : ''}`}
-            onClick={() => setActiveTab('exorcist')}
-          >
-            03 Scan .env
-          </button>
-          <button
-            type="button"
-            className={`nav-link ${activeTab === 'crew' ? 'active' : ''}`}
-            onClick={() => setActiveTab('crew')}
-          >
-            04 Kiro App
-          </button>
-        </nav>
+          <nav className="nav-links" aria-label="Sections">
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'live' ? 'active' : ''}`}
+              onClick={() => setActiveTab('live')}
+            >
+              Proxies
+            </button>
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'arena' ? 'active' : ''}`}
+              onClick={() => setActiveTab('arena')}
+            >
+              Test cases
+            </button>
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'exorcist' ? 'active' : ''}`}
+              onClick={() => setActiveTab('exorcist')}
+            >
+              .env scanner
+            </button>
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'crew' ? 'active' : ''}`}
+              onClick={() => setActiveTab('crew')}
+            >
+              Kiro app
+            </button>
+          </nav>
+        </div>
 
         <div className="masthead-actions">
           <button
@@ -564,84 +455,20 @@ export function App(): React.ReactElement {
           >
             {theme === 'paper' ? 'Dark' : 'Light'}
           </button>
-          <button
-            type="button"
+          <a
             className="act act-quiet"
-            onClick={() => setSoundEnabled((s) => !s)}
+            href="https://github.com/keyrook/cryptgate"
+            target="_blank"
+            rel="noreferrer"
           >
-            {soundEnabled ? 'Sound: On' : 'Sound: Off'}
-          </button>
-          <button
-            type="button"
-            className={`act act-danger ${gate.isKilled() ? 'armed' : ''}`}
-            onClick={handleToggleKillSwitch}
-          >
-            {gate.isKilled() ? 'Resume All' : 'Kill All Links'}
-          </button>
+            GitHub
+          </a>
         </div>
       </header>
 
-      {/* Live Status Trace + Inline Tabular Metrics */}
-      <section className="signal-strip">
-        <OscilloscopeCanvas
-          verdict={activeTab === 'live' ? (liveTelemetry?.verdict ?? 'ALLOWED') : evaluation.verdict}
-          killSwitch={
-            activeTab === 'live' ? Boolean(liveTelemetry?.revoked) : gate.isKilled()
-          }
-          redactionCount={
-            activeTab === 'live' ? (liveTelemetry?.redacted ?? 0) : evaluation.totalRedactions
-          }
-          standby={activeTab === 'live' && !liveTelemetry}
-          traceLabel={
-            activeTab === 'live'
-              ? 'LIVE PROXY MONITOR · CLOUDFLARE EDGE'
-              : 'SECURITY TEST BENCH · 7 ATTACK SCENARIOS'
-          }
-          theme={theme}
-        />
-
-        <div className="metrics-row">
-          <div className="metric-cell">
-            <span className="metric-label">Key Leaked</span>
-            <span className="metric-val t-ok">0.00%</span>
-          </div>
-          <div className="metric-cell">
-            <span className="metric-label">Blocked</span>
-            <span className="metric-val t-block">
-              {String(
-                activeTab === 'live'
-                  ? (liveTelemetry?.blocked ?? 0)
-                  : liveKpis.threatsBlocked,
-              ).padStart(2, '0')}
-            </span>
-          </div>
-          <div className="metric-cell">
-            <span className="metric-label">Scrubbed</span>
-            <span className="metric-val t-ink">
-              {String(
-                activeTab === 'live'
-                  ? (liveTelemetry?.redacted ?? 0)
-                  : liveKpis.encodingsExorcised,
-              ).padStart(2, '0')}
-            </span>
-          </div>
-          <div className="metric-cell">
-            <span className="metric-label">Approved</span>
-            <span className="metric-val t-warn">
-              {String(
-                activeTab === 'live' ? (liveTelemetry?.approvals ?? 0) : sealsStamped,
-              ).padStart(2, '0')}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Active Workspace */}
       <main>
         {activeTab === 'live' && (
           <LiveGateTab
-            onTelemetryChange={setLiveTelemetry}
-            stopAllSignal={liveStopAllSignal}
             seedPreset={scannerSeed}
             onConsumeSeed={() => setScannerSeed(null)}
           />
@@ -698,12 +525,12 @@ export function App(): React.ReactElement {
 
       <footer className="colophon">
         <span>
-          CryptGate (MIT) · Powered by{' '}
+          CryptGate (MIT) · Built with{' '}
           <a href="https://keyrook.com/agents/" target="_blank" rel="noreferrer">
-            Passhold Agents (@keyrook/passhold-cli)
+            @keyrook/passhold-cli
           </a>
         </span>
-        <span>Keys: 1–{ARENA_SCENARIOS.length} case · R run all · K stop-all · Local synthetic fixtures</span>
+        <span>Cloudflare Workers + Durable Objects SQLite</span>
       </footer>
     </div>
   );

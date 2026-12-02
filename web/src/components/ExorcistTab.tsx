@@ -284,13 +284,21 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
 
   return (
     <div>
-      {/* Live Public GitHub Repository Security Auditor Bar */}
-      <section className="desk-section" style={{ background: 'var(--paper)', borderBottom: '1px solid var(--rule)' }}>
+      {/* Public GitHub repository scanner */}
+      <section
+        className="desk-section"
+        style={{
+          background: 'var(--surface)',
+          border: '1px solid var(--rule)',
+          borderRadius: 8,
+          marginBottom: 16,
+        }}
+      >
         <div className="section-bar" style={{ marginBottom: 8 }}>
-          <span className="eyebrow">Live Public GitHub Repo Auditor (Client-Side via api.github.com)</span>
+          <span className="eyebrow">Public GitHub repository scanner (runs in browser via api.github.com)</span>
           {repoReport && (
             <span className={`stamp ${repoReport.grade === 'A' || repoReport.grade === 'B' ? 'ALLOWED' : 'BLOCKED'}`}>
-              GRADE {repoReport.grade} · {repoReport.score}/100 · {repoReport.filesChecked.length} CONFIG(S)
+              Grade {repoReport.grade} · {repoReport.score}/100 · {repoReport.filesChecked.length} files
             </span>
           )}
         </div>
@@ -308,7 +316,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
             disabled={auditingRepo}
             onClick={() => void handleAuditGithubRepo()}
           >
-            {auditingRepo ? 'Auditing…' : 'Audit GitHub Repo'}
+            {auditingRepo ? 'Scanning...' : 'Scan repo'}
           </button>
         </div>
 
@@ -486,11 +494,11 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
               {onSealInLiveGate && (
                 <button
                   type="button"
-                  className="act act-quiet"
-                  style={{ height: 24, flexShrink: 0 }}
+                  className="act"
+                  style={{ height: 26, fontSize: 12, flexShrink: 0 }}
                   onClick={() => onSealInLiveGate(findingToLiveGateSeed(finding))}
                 >
-                  Lock in Live Proxy →
+                  Open in proxy
                 </button>
               )}
             </div>
@@ -498,10 +506,9 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
         ))}
       </section>
 
-      {/* Right: Kiro Policy & Config Forge */}
       <section className="pane">
         <div className="section-bar">
-          <span className="eyebrow">Kiro Crew &amp; Passhold Policy Forge</span>
+          <span className="eyebrow">Generated configs</span>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="act act-quiet" onClick={handleDownloadBundle}>
               Download setup .sh
