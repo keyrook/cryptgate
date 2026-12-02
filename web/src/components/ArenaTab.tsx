@@ -11,7 +11,6 @@ import {
   type HttpMethod,
   type ServerGateResponseBody,
 } from '@cryptgate/engine';
-import { AirlockDiagram } from './AirlockDiagram.js';
 import { TotpRingCard } from './TotpRingCard.js';
 
 interface ArenaTabProps {
@@ -55,7 +54,7 @@ const LAMP_ORDER: Array<{ id: GateStage['id']; short: string }> = [
   { id: 'grant-expiry', short: 'TTL' },
   { id: 'host-allowlist', short: 'HOST' },
   { id: 'path-method-bounds', short: 'PATH' },
-  { id: 'human-approval', short: 'SEAL' },
+  { id: 'human-approval', short: 'APPROVAL' },
   { id: 'header-hardening', short: 'STRIP' },
   { id: 'no-redirect', short: '3XX' },
   { id: 'secret-scrubber', short: 'SCRUB' },
@@ -225,7 +224,7 @@ export function ArenaTab({
       {/* Left Rail: Flat Ruled Case Index */}
       <aside className="case-rail">
         <div className="rail-head">
-          <span className="eyebrow">Case Files · 01–{String(scenarios.length).padStart(2, '0')}</span>
+          <span className="eyebrow">Test cases ({scenarios.length})</span>
           <button
             type="button"
             className="act act-solid"
@@ -288,51 +287,49 @@ export function ArenaTab({
             {scenario.subtitle}.
           </p>
 
-          {/* LIVE VISUAL HERO: Animated Interactive SVG Airlock & Packet-Flow Schematic */}
-          <AirlockDiagram
-            agentName={scenario.request.agentName}
-            targetHost={extractHost(customUrl)}
-            grant={activeGrant}
-            evaluation={evaluation}
-            killSwitch={killSwitch}
-            onClickPolicy={() => {
-              setEditingPolicy((v) => !v);
-              setFocusedLampId('host-allowlist');
-            }}
-            onClickSeal={() => {
-              if (evaluation.verdict === 'PENDING_APPROVAL' && evaluation.approvalTicket) {
-                onApproveOnce(evaluation.approvalTicket.id);
-              } else {
-                setFocusedLampId('human-approval');
-              }
-            }}
-            onClickScrubber={() => {
-              setFocusedLampId('secret-scrubber');
-              setDiffMode('wire');
-            }}
-          />
+          <div className="spec-strip">
+            <div className="spec-cell">
+              <span className="spec-k">Agent</span>
+              <span className="spec-v">{scenario.request.agentName}</span>
+            </div>
+            <div className="spec-cell">
+              <span className="spec-k">Target host</span>
+              <span className="spec-v">{extractHost(customUrl)}</span>
+            </div>
+            <div className="spec-cell">
+              <span className="spec-k">Grant scope</span>
+              <span className="spec-v">
+                {activeGrant.readOnly ? 'read-only' : 'write'} · {activeGrant.approval}
+              </span>
+            </div>
+            <div className="spec-cell">
+              <span className="spec-k">Result</span>
+              <span className="spec-v">
+                {killSwitch ? 'KILL_SWITCH' : evaluation.reasonCode}
+                {evaluation.totalRedactions > 0 ? ` (${evaluation.totalRedactions} scrubbed)` : ''}
+              </span>
+            </div>
+          </div>
 
-          {/* Compact Editable Request Bar + Policy Controls */}
           <div className="section-bar" style={{ marginBottom: 8 }}>
             <span className="eyebrow">
-              Live Probe · {activeGrant.allowedHosts.join(', ') || '(no host)'} ·{' '}
-              {activeGrant.readOnly ? 'read-only' : 'scoped write'} · {activeGrant.approval}
+              Request probe · {activeGrant.allowedHosts.join(', ') || '(no host)'}
             </span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="act act-solid"
                 disabled={serverProbeLoading}
                 onClick={() => void handleRunServerGate()}
               >
-                {serverProbeLoading ? 'Calling /api/gate…' : 'Verify on Server (/api/gate)'}
+                {serverProbeLoading ? 'Running...' : 'Test on server (/api/gate)'}
               </button>
               <button
                 type="button"
                 className={`act ${showHijackLab ? 'act-danger' : 'act-quiet'}`}
                 onClick={() => setShowHijackLab((v) => !v)}
               >
-                {showHijackLab ? 'Close Hijack Lab' : 'Prompt Hijack Lab'}
+                {showHijackLab ? 'Close prompt test' : 'Prompt injection test'}
               </button>
               <button
                 type="button"

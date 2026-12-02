@@ -59,6 +59,7 @@ export interface PendingLiveApproval {
   createdAt: number;
   reason: string;
   clientAgent: string;
+  bodyPreview?: string;
 }
 
 export interface PublicLiveGateSnapshot {
@@ -680,6 +681,16 @@ export class LiveGateManager {
         createdAt: Date.now(),
         reason: req.headers['x-cryptgate-reason'] || req.headers['X-CryptGate-Reason'] || 'External agent / curl call',
         clientAgent: req.headers['user-agent'] || req.headers['User-Agent'] || 'unknown-client',
+        ...(req.body && req.body.trim()
+          ? {
+              bodyPreview: (rec.secret
+                ? scrubText(req.body, [rec.secret]).text
+                : req.body
+              )
+                .trim()
+                .slice(0, 240),
+            }
+          : {}),
       };
 
       const decision = await new Promise<'approve' | 'deny' | 'timeout'>((resolveDecision) => {

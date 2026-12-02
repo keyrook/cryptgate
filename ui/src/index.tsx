@@ -8,16 +8,19 @@ import {
   type PublicLiveGateSnapshot,
 } from '@cryptgate/engine';
 
+const DEFAULT_WORKER_URL = 'https://cryptgate.keyrook-labs.workers.dev';
+const LOCAL_SERVER_URL = 'http://127.0.0.1:4173';
+
 /**
  * Kiro Crew UI extension panel mounted at `/apps/cryptgate` (declared in root `app.json`).
- * Supports two modes in CryptGate's Declassified Archival Grid:
- *   1. Live Gate: mint disposable `/g/:id/mcp` & `/g/:id/*` gates against a CryptGate host
- *      (local `cryptgate serve` or Cloudflare Worker) with operator-token auth and live approvals.
- *   2. Invariant Lab: offline verification of ATK-01..ATK-07 and Stop-All kill-switch.
+ * Supports:
+ *   1. Live MCP proxy: create, poll, approve/deny (with body preview), and revoke `/g/:id/mcp`
+ *      against either the hosted Cloudflare Worker or local `cryptgate serve`.
+ *   2. Test cases: offline check of ATK-01..ATK-07.
  */
 export function CryptGateCrewPanel(): React.ReactElement {
   const [panelTab, setPanelTab] = useState<'live' | 'invariants'>('live');
-  const [serverBase, setServerBase] = useState('http://127.0.0.1:4173');
+  const [serverBase, setServerBase] = useState(DEFAULT_WORKER_URL);
   const [liveGate, setLiveGate] = useState<PublicLiveGateSnapshot | null>(null);
   const [operatorToken, setOperatorToken] = useState('');
   const [liveStatus, setLiveStatus] = useState<string>('');
@@ -50,7 +53,7 @@ export function CryptGateCrewPanel(): React.ReactElement {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          label: 'Kiro Crew Disposable MCP Gate',
+          label: 'Kiro Crew MCP proxy',
           upstreamKind: 'builtin-echo',
           allowedPaths: ['/v1/customers/*'],
           readOnly: true,
@@ -64,10 +67,10 @@ export function CryptGateCrewPanel(): React.ReactElement {
       setOperatorToken(data.operatorToken);
       const { operatorToken: _op, ...snap } = data;
       setLiveGate(snap);
-      setLiveStatus(`Minted ${snap.id} · MCP ready at ${cleanBase}/g/${snap.id}/mcp`);
+      setLiveStatus(`Created ${snap.id} · MCP ready at ${cleanBase}/g/${snap.id}/mcp`);
     } catch (err) {
       setLiveStatus(
-        `Could not reach ${cleanBase}/api/gates (${err instanceof Error ? err.message : 'offline'}). Run \`cryptgate serve\` or point to your deployed Worker URL.`,
+        `Could not reach ${cleanBase}/api/gates (${err instanceof Error ? err.message : 'offline'}). Run \`cryptgate serve\` or switch to the hosted Worker URL.`,
       );
     } finally {
       setBusy(false);
@@ -82,7 +85,10 @@ export function CryptGateCrewPanel(): React.ReactElement {
     if (res.ok) setLiveGate((await res.json()) as PublicLiveGateSnapshot);
   };
 
-  const decideCrewApproval = async (ticketId: string, decision: 'approve' | 'deny') => {
+  const decideCrewApproval = async (
+    ticketId: string,
+    decision: 'approve' | 'approve-session' | 'deny',
+  ) => {
     if (!liveGate || !operatorToken) return;
     const res = await fetch(`${cleanBase}/api/gates/${liveGate.id}/approvals/${ticketId}`, {
       method: 'POST',
@@ -113,12 +119,12 @@ export function CryptGateCrewPanel(): React.ReactElement {
   return (
     <section
       style={{
-        background: '#f4efe6',
-        color: '#171614',
-        border: '1px solid #cfc7b8',
-        borderTop: '2px solid #171614',
+        background: '#ffffff',
+        color: '#1f2328',
+        border: '1px solid #d0d7de',
+        borderRadius: 8,
         padding: 18,
-        fontFamily: 'IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',
       }}
     >
       <header
@@ -129,13 +135,13 @@ export function CryptGateCrewPanel(): React.ReactElement {
           gap: 10,
           paddingBottom: 12,
           marginBottom: 14,
-          borderBottom: '1px solid #cfc7b8',
+          borderBottom: '1px solid #d0d7de',
         }}
       >
         <div>
-          <strong style={{ fontSize: 15, letterSpacing: '0.02em' }}>CryptGate · Kiro Crew</strong>
-          <div style={{ fontSize: 11, color: '#7d776c', textTransform: 'uppercase' }}>
-            Disposable Scoped MCP &amp; Zero-Secret Containment Panel
+          <strong style={{ fontSize: 15 }}>CryptGate · Kiro Crew</strong>
+          <div style={{ fontSize: 12, color: '#59636e' }}>
+            Scoped temporary API proxies &amp; Streamable HTTP MCP endpoints
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -143,51 +149,87 @@ export function CryptGateCrewPanel(): React.ReactElement {
             type="button"
             onClick={() => setPanelTab('live')}
             style={{
-              background: panelTab === 'live' ? '#171614' : '#fbf8f2',
-              color: panelTab === 'live' ? '#f4efe6' : '#4c4841',
-              border: '1px solid #cfc7b8',
-              borderRadius: 2,
+              background: panelTab === 'live' ? '#1f2328' : '#f6f8fa',
+              color: panelTab === 'live' ? '#ffffff' : '#59636e',
+              border: '1px solid #d0d7de',
+              borderRadius: 6,
               padding: '5px 10px',
-              fontSize: 11,
+              fontSize: 12,
+              fontWeight: 500,
               cursor: 'pointer',
             }}
           >
-            Live MCP Gate
+            Live proxy
           </button>
           <button
             type="button"
             onClick={() => setPanelTab('invariants')}
             style={{
-              background: panelTab === 'invariants' ? '#171614' : '#fbf8f2',
-              color: panelTab === 'invariants' ? '#f4efe6' : '#4c4841',
-              border: '1px solid #cfc7b8',
-              borderRadius: 2,
+              background: panelTab === 'invariants' ? '#1f2328' : '#f6f8fa',
+              color: panelTab === 'invariants' ? '#ffffff' : '#59636e',
+              border: '1px solid #d0d7de',
+              borderRadius: 6,
               padding: '5px 10px',
-              fontSize: 11,
+              fontSize: 12,
+              fontWeight: 500,
               cursor: 'pointer',
             }}
           >
-            Invariants ({ARENA_SCENARIOS.length})
+            Test cases ({ARENA_SCENARIOS.length})
           </button>
         </div>
       </header>
 
       {panelTab === 'live' ? (
         <div>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setServerBase(DEFAULT_WORKER_URL)}
+              style={{
+                background: serverBase === DEFAULT_WORKER_URL ? '#eaeef2' : 'transparent',
+                border: '1px solid #d0d7de',
+                borderRadius: 6,
+                padding: '3px 8px',
+                fontSize: 11.5,
+                color: '#1f2328',
+                cursor: 'pointer',
+              }}
+            >
+              Hosted Worker
+            </button>
+            <button
+              type="button"
+              onClick={() => setServerBase(LOCAL_SERVER_URL)}
+              style={{
+                background: serverBase === LOCAL_SERVER_URL ? '#eaeef2' : 'transparent',
+                border: '1px solid #d0d7de',
+                borderRadius: 6,
+                padding: '3px 8px',
+                fontSize: 11.5,
+                color: '#1f2328',
+                cursor: 'pointer',
+              }}
+            >
+              Local (127.0.0.1:4173)
+            </button>
+          </div>
+
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
             <input
               value={serverBase}
               onChange={(e) => setServerBase(e.target.value)}
-              placeholder="http://127.0.0.1:4173"
+              placeholder={DEFAULT_WORKER_URL}
               style={{
                 flex: 1,
                 minWidth: 220,
-                background: '#fbf8f2',
-                border: '1px solid #cfc7b8',
+                background: '#f6f8fa',
+                border: '1px solid #d0d7de',
+                borderRadius: 6,
                 padding: '6px 10px',
                 fontSize: 12,
-                fontFamily: 'inherit',
-                color: '#171614',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                color: '#1f2328',
               }}
             />
             <button
@@ -195,28 +237,29 @@ export function CryptGateCrewPanel(): React.ReactElement {
               disabled={busy}
               onClick={() => void mintCrewGate()}
               style={{
-                background: '#171614',
-                color: '#f4efe6',
-                border: '1px solid #171614',
-                borderRadius: 2,
+                background: '#1f2328',
+                color: '#ffffff',
+                border: '1px solid #1f2328',
+                borderRadius: 6,
                 padding: '6px 12px',
-                fontSize: 11.5,
-                fontWeight: 600,
+                fontSize: 12,
+                fontWeight: 500,
                 cursor: 'pointer',
               }}
             >
-              {busy ? 'Minting…' : 'Mint Crew MCP Gate'}
+              {busy ? 'Creating...' : 'Create MCP proxy'}
             </button>
           </div>
 
           {liveStatus && (
             <div
               style={{
-                background: '#fbf8f2',
-                border: '1px solid #cfc7b8',
-                borderLeft: '3px solid #1c6b42',
+                background: '#f6f8fa',
+                border: '1px solid #d0d7de',
+                borderRadius: 6,
                 padding: '8px 10px',
-                fontSize: 11.5,
+                fontSize: 12,
+                color: '#1f2328',
                 marginBottom: 12,
               }}
             >
@@ -225,7 +268,14 @@ export function CryptGateCrewPanel(): React.ReactElement {
           )}
 
           {liveGate && (
-            <div style={{ background: '#fbf8f2', border: '1px solid #cfc7b8', padding: 12 }}>
+            <div
+              style={{
+                background: '#f6f8fa',
+                border: '1px solid #d0d7de',
+                borderRadius: 6,
+                padding: 12,
+              }}
+            >
               <div
                 style={{
                   display: 'flex',
@@ -234,8 +284,13 @@ export function CryptGateCrewPanel(): React.ReactElement {
                   marginBottom: 8,
                 }}
               >
-                <strong style={{ fontSize: 12.5 }}>
-                  {liveGate.id} · {liveGate.revoked ? 'REVOKED' : 'ACTIVE'} ({liveGate.callsUsed}/
+                <strong
+                  style={{
+                    fontSize: 12.5,
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  }}
+                >
+                  {liveGate.id} · {liveGate.revoked ? 'revoked' : 'active'} ({liveGate.callsUsed}/
                   {liveGate.maxCalls})
                 </strong>
                 <div style={{ display: 'flex', gap: 6 }}>
@@ -243,10 +298,11 @@ export function CryptGateCrewPanel(): React.ReactElement {
                     type="button"
                     onClick={() => void pollCrewGate()}
                     style={{
-                      background: 'transparent',
-                      border: '1px solid #cfc7b8',
+                      background: '#ffffff',
+                      border: '1px solid #d0d7de',
+                      borderRadius: 6,
                       padding: '4px 8px',
-                      fontSize: 11,
+                      fontSize: 11.5,
                       cursor: 'pointer',
                     }}
                   >
@@ -257,11 +313,12 @@ export function CryptGateCrewPanel(): React.ReactElement {
                       type="button"
                       onClick={() => void revokeCrewGate()}
                       style={{
-                        background: 'transparent',
-                        color: '#c22e22',
-                        border: '1px solid #c22e22',
+                        background: '#ffffff',
+                        color: '#cf222e',
+                        border: '1px solid #cf222e',
+                        borderRadius: 6,
                         padding: '4px 8px',
-                        fontSize: 11,
+                        fontSize: 11.5,
                         cursor: 'pointer',
                       }}
                     >
@@ -274,10 +331,12 @@ export function CryptGateCrewPanel(): React.ReactElement {
               <pre
                 style={{
                   margin: '0 0 10px',
-                  padding: 8,
-                  background: '#f4efe6',
-                  border: '1px solid #cfc7b8',
-                  fontSize: 11,
+                  padding: 10,
+                  background: '#ffffff',
+                  border: '1px solid #d0d7de',
+                  borderRadius: 6,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: 11.5,
                   overflowX: 'auto',
                 }}
               >
@@ -299,40 +358,70 @@ export function CryptGateCrewPanel(): React.ReactElement {
                 <div
                   key={ticket.ticketId}
                   style={{
-                    border: '1px solid #9f670a',
-                    background: '#fff8ea',
+                    border: '1px solid rgba(154, 103, 0, 0.35)',
+                    borderRadius: 6,
+                    background: '#fff8c5',
                     padding: 10,
                     marginTop: 8,
-                    fontSize: 11.5,
+                    fontSize: 12,
                   }}
                 >
-                  <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                    PAUSED · {ticket.method} {ticket.path} ({ticket.reason})
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                    Approval required: {ticket.method} {ticket.path} ({ticket.reason})
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  {ticket.bodyPreview && (
+                    <div
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontSize: 11,
+                        marginBottom: 8,
+                        color: '#1f2328',
+                      }}
+                    >
+                      Body: {ticket.bodyPreview}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
                       onClick={() => void decideCrewApproval(ticket.ticketId, 'approve')}
                       style={{
-                        background: '#1c6b42',
+                        background: '#1a7f37',
                         color: '#ffffff',
-                        border: '1px solid #1c6b42',
+                        border: '1px solid #1a7f37',
+                        borderRadius: 6,
                         padding: '5px 10px',
-                        fontSize: 11,
+                        fontSize: 11.5,
                         cursor: 'pointer',
                       }}
                     >
-                      Approve
+                      Approve once
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void decideCrewApproval(ticket.ticketId, 'approve-session')}
+                      style={{
+                        background: '#ffffff',
+                        color: '#1f2328',
+                        border: '1px solid #d0d7de',
+                        borderRadius: 6,
+                        padding: '5px 10px',
+                        fontSize: 11.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Approve 15m
                     </button>
                     <button
                       type="button"
                       onClick={() => void decideCrewApproval(ticket.ticketId, 'deny')}
                       style={{
-                        background: 'transparent',
-                        color: '#c22e22',
-                        border: '1px solid #c22e22',
+                        background: '#ffffff',
+                        color: '#cf222e',
+                        border: '1px solid #cf222e',
+                        borderRadius: 6,
                         padding: '5px 10px',
-                        fontSize: 11,
+                        fontSize: 11.5,
                         cursor: 'pointer',
                       }}
                     >
@@ -366,12 +455,12 @@ export function CryptGateCrewPanel(): React.ReactElement {
                     setTick((n) => n + 1);
                   }}
                   style={{
-                    background: item.id === scenario.id ? '#171614' : '#fbf8f2',
-                    color: item.id === scenario.id ? '#f4efe6' : '#4c4841',
-                    border: '1px solid #cfc7b8',
-                    borderRadius: 2,
+                    background: item.id === scenario.id ? '#1f2328' : '#f6f8fa',
+                    color: item.id === scenario.id ? '#ffffff' : '#59636e',
+                    border: '1px solid #d0d7de',
+                    borderRadius: 6,
                     padding: '4px 9px',
-                    fontSize: 11,
+                    fontSize: 11.5,
                     cursor: 'pointer',
                   }}
                 >
@@ -379,47 +468,28 @@ export function CryptGateCrewPanel(): React.ReactElement {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (gate.isKilled()) gate.releaseKillSwitch();
-                else gate.triggerKillSwitch();
-                setTick((n) => n + 1);
-              }}
-              style={{
-                background: gate.isKilled() ? '#c22e22' : 'transparent',
-                color: gate.isKilled() ? '#ffffff' : '#c22e22',
-                border: '1px solid #c22e22',
-                borderRadius: 2,
-                padding: '5px 11px',
-                fontSize: 11,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              {gate.isKilled() ? 'RELEASE STOP-ALL' : 'STOP-ALL'}
-            </button>
           </div>
 
           <div
             style={{
-              background: '#fbf8f2',
-              border: '1px solid #cfc7b8',
-              borderLeft: `3px solid ${
-                evaluation.verdict === 'BLOCKED'
-                  ? '#c22e22'
-                  : evaluation.verdict === 'PENDING_APPROVAL'
-                    ? '#9f670a'
-                    : '#1c6b42'
-              }`,
+              background: '#f6f8fa',
+              border: '1px solid #d0d7de',
+              borderRadius: 6,
               padding: 12,
               marginBottom: 12,
             }}
           >
-            <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 4 }}>
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                marginBottom: 4,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              }}
+            >
               {evaluation.verdict} · {evaluation.reasonCode}
             </div>
-            <div style={{ fontSize: 12.5, color: '#4c4841' }}>{evaluation.summary}</div>
+            <div style={{ fontSize: 12.5, color: '#59636e' }}>{evaluation.summary}</div>
           </div>
 
           {evaluation.approvalTicket && evaluation.verdict === 'PENDING_APPROVAL' && (
@@ -431,17 +501,17 @@ export function CryptGateCrewPanel(): React.ReactElement {
                   setTick((n) => n + 1);
                 }}
                 style={{
-                  background: '#1c6b42',
+                  background: '#1a7f37',
                   color: '#ffffff',
-                  border: '1px solid #1c6b42',
-                  borderRadius: 2,
+                  border: '1px solid #1a7f37',
+                  borderRadius: 6,
                   padding: '6px 12px',
-                  fontSize: 11.5,
-                  fontWeight: 600,
+                  fontSize: 12,
+                  fontWeight: 500,
                   cursor: 'pointer',
                 }}
               >
-                Approve 15m session
+                Approve 15m
               </button>
               <button
                 type="button"
@@ -450,17 +520,17 @@ export function CryptGateCrewPanel(): React.ReactElement {
                   setTick((n) => n + 1);
                 }}
                 style={{
-                  background: 'transparent',
-                  color: '#c22e22',
-                  border: '1px solid #c22e22',
-                  borderRadius: 2,
+                  background: '#ffffff',
+                  color: '#cf222e',
+                  border: '1px solid #cf222e',
+                  borderRadius: 6,
                   padding: '6px 12px',
-                  fontSize: 11.5,
-                  fontWeight: 600,
+                  fontSize: 12,
+                  fontWeight: 500,
                   cursor: 'pointer',
                 }}
               >
-                Deny request
+                Deny
               </button>
             </div>
           )}

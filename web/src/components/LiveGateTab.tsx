@@ -161,33 +161,39 @@ export function LiveGateTab({
         ? customHeaderPrefix
         : '';
 
-  // Push real Live Gate telemetry straight up to the top Seismograph & KPI bar
+  // Keep browser tab title updated whenever a live request is paused awaiting approval
   useEffect(() => {
-    if (!onTelemetryChange) return;
-    if (!activeGate) {
-      onTelemetryChange(null);
-      return;
-    }
-    let blocked = 0;
-    let redacted = 0;
-    for (const evt of activeGate.events) {
-      if (evt.verdict === 'BLOCKED') blocked += 1;
-      redacted += evt.totalRedactions;
-    }
-    const latestVerdict: GateVerdict = activeGate.revoked
-      ? 'BLOCKED'
-      : activeGate.pendingApprovals.length > 0
-        ? 'PENDING_APPROVAL'
-        : activeGate.events[0]?.verdict ?? 'ALLOWED';
+    if (typeof document === 'undefined') return;
+    const pendingCount = activeGate?.pendingApprovals.length ?? 0;
+    document.title =
+      pendingCount > 0
+        ? `(${pendingCount}) Approval required - CryptGate`
+        : 'CryptGate - Scoped API Proxy & MCP Server';
+    return () => {
+      document.title = 'CryptGate - Scoped API Proxy & MCP Server';
+    };
+  }, [activeGate?.pendingApprovals.length]);
 
-    onTelemetryChange({
-      verdict: latestVerdict,
-      blocked,
-      redacted,
-      approvals: approvalsByGate[activeGate.id] ?? 0,
-      revoked: activeGate.revoked,
+  // Keep left sidebar Session proxies list synced whenever activeGate updates (quota / revoke)
+  useEffect(() => {
+    if (!activeGate) return;
+    setAllGates((prev) => {
+      const idx = prev.findIndex((g) => g.id === activeGate.id);
+      if (idx === -1) return [activeGate, ...prev];
+      const existing = prev[idx]!;
+      if (
+        existing.callsUsed === activeGate.callsUsed &&
+        existing.revoked === activeGate.revoked &&
+        existing.events.length === activeGate.events.length &&
+        existing.pendingApprovals.length === activeGate.pendingApprovals.length
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      next[idx] = activeGate;
+      return next;
     });
-  }, [activeGate, approvalsByGate, onTelemetryChange]);
+  }, [activeGate]);
 
   const originBase =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4173';
@@ -324,33 +330,70 @@ export function LiveGateTab({
     return () => window.clearInterval(pollId);
   }, [activeGate?.id, activeGate?.revoked]);
 
-  const applyPreset = (preset: 'echo' | 'github' | 'redirect') => {
+  const applyPreset = (
+    preset: 'echo' | 'github' | 'openai' | 'anthropic' | 'stripe' | 'github-api',
+  ) => {
     setMintError(null);
+    setSeedNote(null);
     if (preset === 'echo') {
-      setLabel('Scoped Customer Echo Gate');
+      setLabel('Customer API test proxy');
       setUpstreamKind('builtin-echo');
+      setAuthScheme('bearer');
       setAllowedPaths('/v1/customers/*');
       setReadOnly(true);
       setMaxCalls(10);
       setTtlMinutes(15);
       setRequireApproval(true);
     } else if (preset === 'github') {
-      setLabel('Live HTTPS Proxy (npm @keyrook/passhold-cli)');
+      setLabel('npm registry proxy');
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://registry.npmjs.org');
+      setAuthScheme('bearer');
       setAllowedPaths('/@keyrook/*');
       setReadOnly(true);
       setMaxCalls(10);
       setTtlMinutes(15);
       setRequireApproval(false);
-    } else {
-      setLabel('302 Redirect Trap Gate');
-      setUpstreamKind('builtin-redirect');
-      setAllowedPaths('/v1/*');
-      setReadOnly(true);
-      setMaxCalls(5);
+    } else if (preset === 'openai') {
+      setLabel('OpenAI API proxy');
+      setUpstreamKind('https-api');
+      setUpstreamOrigin('https://api.openai.com');
+      setAuthScheme('bearer');
+      setAllowedPaths('/v1/models, /v1/responses');
+      setReadOnly(false);
+      setMaxCalls(20);
       setTtlMinutes(15);
-      setRequireApproval(false);
+      setRequireApproval(true);
+    } else if (preset === 'anthropic') {
+      setLabel('Anthropic API proxy');
+      setUpstreamKind('https-api');
+      setUpstreamOrigin('https://api.anthropic.com');
+      setAuthScheme('anthropic');
+      setAllowedPaths('/v1/messages');
+      setReadOnly(false);
+      setMaxCalls(20);
+      setTtlMinutes(15);
+      setRequireApproval(true);
+    } else if (preset === 'stripe') {
+      setLabel('Stripe read-only proxy');
+      setUpstreamKind('https-api');
+      setUpstreamOrigin('https://api.stripe.com');
+      setAuthScheme('bearer');
+      setAllowedPaths('/v1/customers/*, /v1/invoices/*');
+      setReadOnly(true);
+      setMaxCalls(15);
+      setTtlMinutes(15);
+      setRequireApproval(true);
+    } else {
+      setLabel('GitHub API proxy');
+      setUpstreamKind('https-api');
+      setUpstreamOrigin('https://api.github.com');
+      setAuthScheme('bearer');
+      setAllowedPaths('/repos/*, /user');
+      setReadOnly(true);
+      setMaxCalls(15);
+      setTtlMinutes(15);
+      setRequireApproval(true);
     }
   };
 
@@ -866,7 +909,11 @@ export function LiveGateTab({
       ? '/@keyrook/passhold-cli/latest'
       : activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('github.com')
         ? '/repos/keyrook/cryptgate'
-        : activeGate?.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42';
+        : activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('openai.com')
+          ? '/v1/models'
+          : activeGate?.upstreamKind === 'https-api' && activeGate.upstreamOrigin.includes('anthropic.com')
+            ? '/v1/messages'
+            : activeGate?.allowedPaths[0]?.replace(/\*$/, 'cus_42') || '/v1/customers/cus_42';
 
   const sampleTraversalPath = `${
     activeGate?.allowedPaths[0]?.replace(/\*$/, '') || '/v1/customers/'
@@ -892,9 +939,13 @@ export function LiveGateTab({
       )
     : '';
 
-  const sdkSnippet = activeGate
-    ? `// Zero-secret SDK / fetch baseURL override (no API key in agent code or .env)\nconst res = await fetch("${originBase}/g/${activeGate.id}${sampleAllowedPath}", {\n  headers: { "X-CryptGate-Reason": "agent task #409" },\n});\nconst data = await res.json(); // Secret injected server-side & scrubbed on return`
-    : '';
+  const sdkSnippet = !activeGate
+    ? ''
+    : activeGate.upstreamOrigin.includes('openai.com')
+      ? `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  apiKey: "held-on-cryptgate-server",\n  baseURL: "${originBase}/g/${activeGate.id}/v1",\n});`
+      : activeGate.upstreamOrigin.includes('anthropic.com')
+        ? `import Anthropic from "@anthropic-ai/sdk";\n\nconst client = new Anthropic({\n  apiKey: "held-on-cryptgate-server",\n  baseURL: "${originBase}/g/${activeGate.id}",\n});`
+        : `const res = await fetch("${originBase}/g/${activeGate.id}${sampleAllowedPath}", {\n  headers: { "X-CryptGate-Reason": "agent task #409" },\n});\nconst data = await res.json();`;
 
   const activeSnippet =
     snippetTab === 'curl' ? curlCommand : snippetTab === 'mcp' ? kiroMcpSnippet : sdkSnippet;
@@ -945,15 +996,54 @@ export function LiveGateTab({
           Store an API key on the server and hand out a temporary proxy URL or MCP endpoint instead.
         </p>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-          <button type="button" className="act act-quiet" onClick={() => applyPreset('echo')}>
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 14 }}>
+          <button
+            type="button"
+            className="act act-quiet"
+            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+            onClick={() => applyPreset('openai')}
+          >
+            OpenAI
+          </button>
+          <button
+            type="button"
+            className="act act-quiet"
+            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+            onClick={() => applyPreset('anthropic')}
+          >
+            Anthropic
+          </button>
+          <button
+            type="button"
+            className="act act-quiet"
+            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+            onClick={() => applyPreset('stripe')}
+          >
+            Stripe
+          </button>
+          <button
+            type="button"
+            className="act act-quiet"
+            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+            onClick={() => applyPreset('github-api')}
+          >
+            GitHub
+          </button>
+          <button
+            type="button"
+            className="act act-quiet"
+            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+            onClick={() => applyPreset('github')}
+          >
+            npm
+          </button>
+          <button
+            type="button"
+            className="act act-quiet"
+            style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+            onClick={() => applyPreset('echo')}
+          >
             Echo test
-          </button>
-          <button type="button" className="act act-quiet" onClick={() => applyPreset('github')}>
-            npm registry
-          </button>
-          <button type="button" className="act act-quiet" onClick={() => applyPreset('redirect')}>
-            Redirect test
           </button>
         </div>
 
@@ -1308,6 +1398,22 @@ export function LiveGateTab({
                       <div>
                         <strong>State:</strong> Connection held open on server
                       </div>
+                      {ticket.bodyPreview && (
+                        <div style={{ gridColumn: '1 / -1', marginTop: 4 }}>
+                          <strong>Body preview:</strong>{' '}
+                          <code
+                            style={{
+                              background: 'var(--surface)',
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                              border: '1px solid var(--rule)',
+                              wordBreak: 'break-all',
+                            }}
+                          >
+                            {ticket.bodyPreview}
+                          </code>
+                        </div>
+                      )}
                     </div>
                     <div className="clearance-actions">
                       <button
@@ -1445,9 +1551,9 @@ export function LiveGateTab({
                   <span className="spec-v">
                     {activeGate.readOnly ? 'read-only' : 'read-write'} ·{' '}
                     {activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > nowMs
-                      ? '15m session'
+                      ? '15m'
                       : activeGate.requireApproval
-                        ? 'manual approval'
+                        ? 'ask'
                         : 'auto'}
                   </span>
                 </div>
@@ -1478,7 +1584,7 @@ export function LiveGateTab({
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('sdk')}
                     >
-                      fetch
+                      SDK / fetch
                     </button>
                   </div>
                   <button

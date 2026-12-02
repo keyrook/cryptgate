@@ -275,4 +275,42 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     expect(blockedMcp.headers['X-CryptGate-Verdict']).toBe('BLOCKED');
     expect(blockedMcp.body).toContain('METHOD_NOT_ALLOWED');
   });
+
+  it('includes a scrubbed request bodyPreview on pending approval tickets for POST calls', async () => {
+    const mgr = new LiveGateManager({ approvalTimeoutMs: 5000 });
+    const secret = 'cg_post_secret_4433221100';
+    const gate = mgr.createGate({
+      label: 'Stripe Refund Approval Gate',
+      upstreamKind: 'builtin-echo',
+      secretValue: secret,
+      allowedPaths: ['/v1/refunds'],
+      readOnly: false,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: true,
+    });
+
+    const pendingPost = mgr.handleProxyCall(gate.id, {
+      method: 'POST',
+      rawPathAndQuery: '/v1/refunds',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CryptGate-Reason': 'Refund duplicate charge ch_901',
+      },
+      body: JSON.stringify({ charge: 'ch_901', amount: 4900, leaked: secret }),
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+    const snap = mgr.getSnapshot(gate.id)!;
+    expect(snap.pendingApprovals).toHaveLength(1);
+    const ticket = snap.pendingApprovals[0]!;
+    expect(ticket.bodyPreview).toContain('"amount":4900');
+    expect(ticket.bodyPreview).not.toContain(secret);
+    expect(ticket.bodyPreview).toContain('REDACTED');
+
+    mgr.decideApproval(gate.id, ticket.ticketId, 'approve');
+    const res = await pendingPost;
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('ch_901');
+  });
 });
