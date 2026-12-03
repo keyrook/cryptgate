@@ -260,6 +260,7 @@ export function LiveGateTab({
   const [approvalsByGate, setApprovalsByGate] = useState<Record<string, number>>({});
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [copiedOpLink, setCopiedOpLink] = useState(false);
+  const [copiedCliCmd, setCopiedCliCmd] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const notifiedTicketsRef = useRef<Set<string>>(new Set());
@@ -1651,7 +1652,7 @@ export function LiveGateTab({
                 </label>
                 <input
                   id="gate-label"
-                  className="text-input"
+                  className="text-input text-input-sans"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                 />
@@ -1829,6 +1830,31 @@ export function LiveGateTab({
           </button>
         </form>
 
+        {allGates.length === 0 && (
+          <div className="cli-footer">
+            <span className="eyebrow">Self-host locally</span>
+            <div className="cli-cmd-row">
+              <code>npx cryptgate serve</code>
+              <button
+                type="button"
+                className="act act-quiet"
+                style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  void navigator.clipboard?.writeText('npx cryptgate serve').then(() => {
+                    setCopiedCliCmd(true);
+                    window.setTimeout(() => setCopiedCliCmd(false), 1500);
+                  });
+                }}
+              >
+                {copiedCliCmd ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <p className="case-desc" style={{ marginTop: 7, marginBottom: 0 }}>
+              Runs on <code>127.0.0.1:4173</code> so keys never leave your machine.
+            </p>
+          </div>
+        )}
+
         {allGates.length > 0 && (
           <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
             <div
@@ -1928,7 +1954,7 @@ export function LiveGateTab({
               <code>/g/&lt;id&gt;/mcp</code>). Incoming calls are path-checked, optionally held for
               manual approval, and stripped of leaked keys before the response comes back.
             </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 24 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 20 }}>
               <button
                 type="button"
                 className="act act-solid"
@@ -1948,6 +1974,27 @@ export function LiveGateTab({
                 <ProviderIcon provider="npm" size={13.5} />
                 Test with npm registry
               </button>
+            </div>
+
+            <div className="compare-grid">
+              <div className="compare-col">
+                <div className="compare-head">
+                  <span>Instead of .env</span>
+                  <span className="compare-tag bad">plaintext key</span>
+                </div>
+                <pre className="compare-pre">{`# Agent reads the real key directly
+OPENAI_API_KEY=sk-proj-••••••••••••
+# Any endpoint, any method, no expiry`}</pre>
+              </div>
+              <div className="compare-col">
+                <div className="compare-head">
+                  <span>With CryptGate</span>
+                  <span className="compare-tag good">key stays on server</span>
+                </div>
+                <pre className="compare-pre">{`# Path-scoped, 15m TTL, approval-gated
+OPENAI_API_KEY=held-on-cryptgate
+OPENAI_BASE_URL=https://.../g/<id>/v1`}</pre>
+              </div>
             </div>
 
             <div className="facts-list">

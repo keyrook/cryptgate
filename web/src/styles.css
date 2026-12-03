@@ -619,10 +619,17 @@ code {
 
 /* Approval card */
 .clearance-slip {
-  background: var(--ochre-tint);
-  border: 1px solid rgba(154, 103, 0, 0.35);
+  background: rgba(154, 103, 0, 0.055);
+  border: 1px solid rgba(154, 103, 0, 0.24);
+  border-left: 3px solid var(--ochre);
   border-radius: 6px;
   padding: 14px 16px;
+}
+
+[data-theme='ink'] .clearance-slip {
+  background: rgba(210, 153, 34, 0.08);
+  border-color: rgba(210, 153, 34, 0.28);
+  border-left-color: var(--ochre);
 }
 
 .clearance-head {
@@ -701,9 +708,16 @@ code {
   align-items: center;
   gap: 18px;
   padding: 14px 16px;
-  border: 1px solid rgba(26, 127, 55, 0.3);
+  border: 1px solid rgba(26, 127, 55, 0.24);
+  border-left: 3px solid var(--forest);
   border-radius: 6px;
-  background: var(--forest-tint);
+  background: rgba(26, 127, 55, 0.055);
+}
+
+[data-theme='ink'] .totp-instrument {
+  background: rgba(63, 185, 80, 0.08);
+  border-color: rgba(63, 185, 80, 0.28);
+  border-left-color: var(--forest);
 }
 
 .totp-digits {
@@ -930,8 +944,51 @@ code {
   padding: 7px 10px;
 }
 
+.text-input-sans {
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.text-input::placeholder,
+.code-area::placeholder,
+.req-input::placeholder {
+  font-family: var(--font-sans);
+  color: var(--ink-3);
+  opacity: 0.9;
+}
+
+select.text-input,
+.select-input,
+.req-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2359636e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  cursor: pointer;
+}
+
+select.text-input::picker-icon,
+.select-input::picker-icon,
+.req-select::picker-icon {
+  display: none;
+}
+
+select.text-input {
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+[data-theme='ink'] select.text-input,
+[data-theme='ink'] .select-input,
+[data-theme='ink'] .req-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
 .select-input {
-  padding: 0 8px;
+  padding: 0 28px 0 10px;
 }
 
 .code-area {
@@ -1061,6 +1118,84 @@ code {
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-2);
+}
+
+/* Before vs after comparison on empty state */
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--code-bg);
+  margin-bottom: 20px;
+  overflow: clip;
+}
+
+.compare-col {
+  min-width: 0;
+}
+
+.compare-col:first-child {
+  border-right: 1px solid var(--rule);
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper-alt);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.compare-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.compare-tag.bad {
+  color: var(--vermilion);
+}
+
+.compare-tag.good {
+  color: var(--forest);
+}
+
+.compare-pre {
+  margin: 0;
+  padding: 11px 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cli-footer {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.cli-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
 }
 
 /* Simple key-value list on empty state */
@@ -1456,12 +1591,14 @@ code {
   }
   .split-sheet,
   .wire-columns,
+  .compare-grid,
   .two-pane,
   .arch-strip {
     grid-template-columns: 1fr !important;
   }
   .case-rail,
   .wire-col:first-child,
+  .compare-col:first-child,
   .pane:first-child,
   .arch-cell {
     border-right: none;

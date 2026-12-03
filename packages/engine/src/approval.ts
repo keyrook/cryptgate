@@ -63,7 +63,7 @@ export class ApprovalGate {
       return {
         state: 'banished',
         ticket: this.findTicketByRequest(request.id),
-        detail: 'Request was explicitly banished by the human operator.',
+        detail: 'Request was explicitly denied by the human operator.',
       };
     }
 
@@ -71,7 +71,7 @@ export class ApprovalGate {
       return {
         state: 'approved',
         ticket: this.findTicketByRequest(request.id),
-        detail: 'Authorized via single-use human seal.',
+        detail: 'Authorized via single-use operator approval.',
       };
     }
 
@@ -108,7 +108,7 @@ export class ApprovalGate {
     return {
       state: 'pending',
       ticket,
-      detail: `Paused at CryptGate: waiting for human operator to stamp "${grant.approval}" approval for ${grant.itemRef}.`,
+      detail: `Paused at CryptGate: waiting for operator "${grant.approval}" approval for ${grant.itemRef}.`,
     };
   }
 

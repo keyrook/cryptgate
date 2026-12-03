@@ -336,7 +336,7 @@ export function App(): React.ReactElement {
       code: scenario.code,
       action: 'Denied request',
       verdict: 'BLOCKED',
-      reasonCode: 'OPERATOR_BANISHED',
+      reasonCode: 'OPERATOR_DENIED',
       redactions: 0,
       detail: `Denied ${activeGrant.itemRef}.`,
     });

@@ -151,6 +151,7 @@ export function CryptGateCrewPanel({
   );
   const [panelTab, setPanelTab] = useState<'live' | 'invariants'>('live');
   const [serverBase, setServerBase] = useState(initialServerBase || DEFAULT_WORKER_URL);
+  const [showServerPicker, setShowServerPicker] = useState(!embedded);
 
   useEffect(() => {
     if (typeof initialDarkMode === 'boolean') {
@@ -182,8 +183,8 @@ export function CryptGateCrewPanel({
         accentBg: '#e6edf3',
         accentFg: '#0d1117',
         ok: '#3fb950',
-        warnBg: 'rgba(210, 153, 34, 0.14)',
-        warnBorder: 'rgba(210, 153, 34, 0.4)',
+        warnBg: 'rgba(210, 153, 34, 0.08)',
+        warnBorder: 'rgba(210, 153, 34, 0.28)',
         warnFg: '#d29922',
         danger: '#f85149',
       }
@@ -197,8 +198,8 @@ export function CryptGateCrewPanel({
         accentBg: '#1f2328',
         accentFg: '#ffffff',
         ok: '#1a7f37',
-        warnBg: '#fff8c5',
-        warnBorder: 'rgba(154, 103, 0, 0.35)',
+        warnBg: 'rgba(154, 103, 0, 0.055)',
+        warnBorder: 'rgba(154, 103, 0, 0.24)',
         warnFg: '#9a6700',
         danger: '#cf222e',
       };
@@ -386,7 +387,15 @@ export function CryptGateCrewPanel({
     }
   };
 
-  const monoFont = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+  const sansFont = 'Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif';
+  const monoFont = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+  const serverHost = (() => {
+    try {
+      return new URL(cleanBase).host;
+    } catch {
+      return cleanBase;
+    }
+  })();
 
   return (
     <section
@@ -396,7 +405,7 @@ export function CryptGateCrewPanel({
         border: `1px solid ${palette.rule}`,
         borderRadius: 8,
         padding: 18,
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',
+        fontFamily: sansFont,
       }}
     >
       <header
@@ -412,23 +421,25 @@ export function CryptGateCrewPanel({
         }}
       >
         <div>
-          <strong style={{ fontSize: 15 }}>CryptGate · Kiro Crew</strong>
-          <div style={{ fontSize: 12, color: palette.ink2 }}>
+          <strong style={{ fontSize: 15, letterSpacing: '-0.01em' }}>CryptGate · Kiro Crew</strong>
+          <div style={{ fontSize: 12.5, color: palette.ink2, marginTop: 1 }}>
             Scoped temporary API proxies &amp; Streamable HTTP MCP endpoints
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             onClick={() => setPanelTab('live')}
             style={{
-              background: panelTab === 'live' ? palette.accentBg : palette.paper,
+              height: 30,
+              background: panelTab === 'live' ? palette.accentBg : palette.surface,
               color: panelTab === 'live' ? palette.accentFg : palette.ink2,
-              border: `1px solid ${palette.rule}`,
+              border: `1px solid ${panelTab === 'live' ? palette.accentBg : palette.rule}`,
               borderRadius: 6,
-              padding: '5px 10px',
-              fontSize: 12,
+              padding: '0 10px',
+              fontSize: 12.5,
               fontWeight: 500,
+              fontFamily: sansFont,
               cursor: 'pointer',
             }}
           >
@@ -441,13 +452,15 @@ export function CryptGateCrewPanel({
             type="button"
             onClick={() => setPanelTab('invariants')}
             style={{
-              background: panelTab === 'invariants' ? palette.accentBg : palette.paper,
+              height: 30,
+              background: panelTab === 'invariants' ? palette.accentBg : palette.surface,
               color: panelTab === 'invariants' ? palette.accentFg : palette.ink2,
-              border: `1px solid ${palette.rule}`,
+              border: `1px solid ${panelTab === 'invariants' ? palette.accentBg : palette.rule}`,
               borderRadius: 6,
-              padding: '5px 10px',
-              fontSize: 12,
+              padding: '0 10px',
+              fontSize: 12.5,
               fontWeight: 500,
+              fontFamily: sansFont,
               cursor: 'pointer',
             }}
           >
@@ -458,12 +471,14 @@ export function CryptGateCrewPanel({
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               style={{
+                height: 30,
                 background: 'transparent',
                 color: palette.ink2,
                 border: `1px solid ${palette.rule}`,
                 borderRadius: 6,
-                padding: '5px 9px',
-                fontSize: 11.5,
+                padding: '0 10px',
+                fontSize: 12,
+                fontFamily: sansFont,
                 cursor: 'pointer',
               }}
             >
@@ -475,45 +490,69 @@ export function CryptGateCrewPanel({
 
       {panelTab === 'live' ? (
         <div>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setServerBase(DEFAULT_WORKER_URL)}
-              style={{
-                background: serverBase === DEFAULT_WORKER_URL ? palette.well : 'transparent',
-                border: `1px solid ${palette.rule}`,
-                borderRadius: 6,
-                padding: '3px 8px',
-                fontSize: 11.5,
-                color: palette.ink,
-                cursor: 'pointer',
-              }}
-            >
-              Hosted Worker
-            </button>
-            <button
-              type="button"
-              onClick={() => setServerBase(LOCAL_SERVER_URL)}
-              style={{
-                background: serverBase === LOCAL_SERVER_URL ? palette.well : 'transparent',
-                border: `1px solid ${palette.rule}`,
-                borderRadius: 6,
-                padding: '3px 8px',
-                fontSize: 11.5,
-                color: palette.ink,
-                cursor: 'pointer',
-              }}
-            >
-              Local (127.0.0.1:4173)
-            </button>
-          </div>
+          {showServerPicker && (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setServerBase(DEFAULT_WORKER_URL)}
+                style={{
+                  height: 28,
+                  background: serverBase === DEFAULT_WORKER_URL ? palette.well : 'transparent',
+                  border: `1px solid ${palette.rule}`,
+                  borderRadius: 6,
+                  padding: '0 9px',
+                  fontSize: 12,
+                  fontFamily: sansFont,
+                  color: palette.ink,
+                  cursor: 'pointer',
+                }}
+              >
+                Hosted Worker
+              </button>
+              <button
+                type="button"
+                onClick={() => setServerBase(LOCAL_SERVER_URL)}
+                style={{
+                  height: 28,
+                  background: serverBase === LOCAL_SERVER_URL ? palette.well : 'transparent',
+                  border: `1px solid ${palette.rule}`,
+                  borderRadius: 6,
+                  padding: '0 9px',
+                  fontSize: 12,
+                  fontFamily: sansFont,
+                  color: palette.ink,
+                  cursor: 'pointer',
+                }}
+              >
+                Local (127.0.0.1:4173)
+              </button>
+              {embedded && (
+                <button
+                  type="button"
+                  onClick={() => setShowServerPicker(false)}
+                  style={{
+                    height: 28,
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '0 6px',
+                    fontSize: 12,
+                    fontFamily: sansFont,
+                    color: palette.ink2,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Hide
+                </button>
+              )}
+            </div>
+          )}
 
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(92px, 1fr))',
+              display: 'flex',
+              flexWrap: 'wrap',
               gap: 6,
-              marginBottom: 10,
+              marginBottom: 12,
             }}
           >
             {CREW_PRESETS.map((preset) => (
@@ -522,13 +561,15 @@ export function CryptGateCrewPanel({
                 type="button"
                 onClick={() => selectPreset(preset)}
                 style={{
-                  background: preset.id === presetId ? palette.well : palette.paper,
+                  height: 30,
+                  background: preset.id === presetId ? (darkMode ? palette.well : palette.surface) : palette.paper,
                   color: preset.id === presetId ? palette.ink : palette.ink2,
-                  border: `1px solid ${preset.id === presetId ? palette.ink : palette.rule}`,
+                  border: `1px solid ${preset.id === presetId ? (darkMode ? palette.ink2 : palette.ink) : palette.rule}`,
                   borderRadius: 6,
-                  padding: '5px 8px',
-                  fontSize: 11.5,
+                  padding: '0 11px',
+                  fontSize: 12,
                   fontWeight: preset.id === presetId ? 600 : 500,
+                  fontFamily: sansFont,
                   cursor: 'pointer',
                 }}
               >
@@ -540,37 +581,43 @@ export function CryptGateCrewPanel({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gridTemplateColumns: showServerPicker
+                ? 'repeat(auto-fit, minmax(200px, 1fr))'
+                : 'repeat(auto-fit, minmax(220px, 1fr))',
               gap: 8,
-              marginBottom: 10,
+              marginBottom: 12,
             }}
           >
-            <input
-              value={serverBase}
-              onChange={(e) => setServerBase(e.target.value)}
-              placeholder={DEFAULT_WORKER_URL}
-              aria-label="CryptGate server URL"
-              style={{
-                background: palette.paper,
-                border: `1px solid ${palette.rule}`,
-                borderRadius: 6,
-                padding: '6px 10px',
-                fontSize: 12,
-                fontFamily: monoFont,
-                color: palette.ink,
-              }}
-            />
+            {showServerPicker && (
+              <input
+                value={serverBase}
+                onChange={(e) => setServerBase(e.target.value)}
+                placeholder={DEFAULT_WORKER_URL}
+                aria-label="CryptGate server URL"
+                style={{
+                  height: 32,
+                  background: palette.surface,
+                  border: `1px solid ${palette.rule}`,
+                  borderRadius: 6,
+                  padding: '0 10px',
+                  fontSize: 12.5,
+                  fontFamily: monoFont,
+                  color: palette.ink,
+                }}
+              />
+            )}
             <input
               value={allowedPaths}
               onChange={(e) => setAllowedPaths(e.target.value)}
               placeholder="/v1/customers/*"
               aria-label="Allowed paths"
               style={{
-                background: palette.paper,
+                height: 32,
+                background: palette.surface,
                 border: `1px solid ${palette.rule}`,
                 borderRadius: 6,
-                padding: '6px 10px',
-                fontSize: 12,
+                padding: '0 10px',
+                fontSize: 12.5,
                 fontFamily: monoFont,
                 color: palette.ink,
               }}
@@ -586,39 +633,72 @@ export function CryptGateCrewPanel({
               }
               aria-label="API key"
               style={{
-                background: palette.paper,
+                height: 32,
+                background: palette.surface,
                 border: `1px solid ${palette.rule}`,
                 borderRadius: 6,
-                padding: '6px 10px',
-                fontSize: 12,
-                fontFamily: monoFont,
+                padding: '0 10px',
+                fontSize: 12.5,
+                fontFamily: secretValue ? monoFont : sansFont,
                 color: palette.ink,
               }}
             />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void mintCrewGate()}
-              style={{
-                background: palette.accentBg,
-                color: palette.accentFg,
-                border: `1px solid ${palette.accentBg}`,
-                borderRadius: 6,
-                padding: '6px 12px',
-                fontSize: 12,
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              {busy ? 'Creating...' : `Create ${activePreset.label} MCP proxy`}
-            </button>
-            <span style={{ fontSize: 11.5, color: palette.ink2, fontFamily: monoFont }}>
-              {activePreset.readOnly ? 'read-only' : 'read-write'} ·{' '}
-              {activePreset.requireApproval ? 'manual approval' : 'auto'} · 15m TTL
-            </span>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              marginBottom: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void mintCrewGate()}
+                style={{
+                  height: 32,
+                  background: palette.accentBg,
+                  color: palette.accentFg,
+                  border: `1px solid ${palette.accentBg}`,
+                  borderRadius: 6,
+                  padding: '0 12px',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  fontFamily: sansFont,
+                  cursor: 'pointer',
+                }}
+              >
+                {busy ? 'Creating...' : `Create ${activePreset.label} MCP proxy`}
+              </button>
+              <span style={{ fontSize: 12, color: palette.ink2, fontFamily: monoFont }}>
+                {activePreset.readOnly ? 'read-only' : 'read-write'} ·{' '}
+                {activePreset.requireApproval ? 'manual approval' : 'auto'} · 15m TTL
+              </span>
+            </div>
+            {embedded && !showServerPicker && (
+              <button
+                type="button"
+                onClick={() => setShowServerPicker(true)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  fontSize: 11.5,
+                  fontFamily: monoFont,
+                  color: palette.ink2,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: 2,
+                }}
+              >
+                {serverHost} · switch server
+              </button>
+            )}
           </div>
 
           {liveStatus && (
@@ -755,9 +835,10 @@ export function CryptGateCrewPanel({
                     key={ticket.ticketId}
                     style={{
                       border: `1px solid ${palette.warnBorder}`,
+                      borderLeft: `3px solid ${palette.warnFg}`,
                       borderRadius: 6,
                       background: palette.warnBg,
-                      padding: 10,
+                      padding: '10px 12px',
                       marginTop: 8,
                       fontSize: 12,
                     }}

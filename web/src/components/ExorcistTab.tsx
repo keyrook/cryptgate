@@ -656,7 +656,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
             </label>
             <input
               id="vault-input"
-              className="text-input"
+              className="text-input text-input-sans"
               value={vaultName}
               onChange={(e) => setVaultName(e.target.value)}
             />

@@ -191,9 +191,8 @@ export function CrewBridgeTab({ darkMode = false }: CrewBridgeTabProps = {}): Re
       {crewView === 'preview' ? (
         <div>
           <p className="case-lead" style={{ marginBottom: 12 }}>
-            Interactive preview of the Kiro Crew UI module (<code>ui/src/index.tsx</code> →{' '}
-            <code>ui/dist/index.mjs</code>) mounted at <code>/apps/cryptgate</code> in root{' '}
-            <code>app.json</code>, connected directly to this server.
+            Live preview of the Kiro Crew UI module (<code>ui/dist/index.mjs</code>) mounted at{' '}
+            <code>/apps/cryptgate</code> in root <code>app.json</code>.
           </p>
           <CryptGateCrewPanel
             initialServerBase={originBase}

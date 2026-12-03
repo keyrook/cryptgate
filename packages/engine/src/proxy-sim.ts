@@ -215,12 +215,12 @@ export function evaluateZeroSecretGate(options: EvaluateOptions): GateEvaluation
       label: 'Human-in-the-Loop Approval Gate',
       status: 'block',
       detail: approvalCheck.detail,
-      invariantRef: 'FR-5 · Operator Seal',
+      invariantRef: 'FR-5 · Manual Approval',
     });
     return {
       verdict: 'BLOCKED',
       httpStatus: 403,
-      reasonCode: 'OPERATOR_BANISHED',
+      reasonCode: 'OPERATOR_DENIED',
       summary: approvalCheck.detail,
       canonicalUrl: urlCheck.parsed.toString(),
       canonicalPath: boundsCheck.canonicalPath,
@@ -236,15 +236,15 @@ export function evaluateZeroSecretGate(options: EvaluateOptions): GateEvaluation
     label: 'Human-in-the-Loop Approval Gate',
     status: 'pass',
     detail: approvalCheck.detail,
-    invariantRef: 'FR-5 · Operator Seal',
+    invariantRef: 'FR-5 · Manual Approval',
   });
 
-  // Stage 6: Hostile Header Stripping & Sealed Injection
+  // Stage 6: Hostile Header Stripping & Credential Injection
   const { stripped } = stripHostileClientHeaders(request.headers);
   const injectedPreview = injectionHeaderPreview(grant);
   stages.push({
     id: 'header-hardening',
-    label: 'Header Strip & Sealed Injection',
+    label: 'Header Strip & Credential Injection',
     status: 'pass',
     detail:
       stripped.length > 0
@@ -312,10 +312,10 @@ export function evaluateZeroSecretGate(options: EvaluateOptions): GateEvaluation
     status: totalRedactions > 0 ? 'scrubbed' : 'pass',
     detail:
       totalRedactions > 0
-        ? `Exorcised ${totalRedactions} leaked secret occurrence(s) across [${combinedMatches
+        ? `Redacted ${totalRedactions} leaked secret occurrence(s) across [${combinedMatches
             .map((m) => `${m.encoding}×${m.count}`)
             .join(', ')}].`
-        : 'Response verified clean — zero secret bytes exposed to agent.',
+        : 'Response verified clean. Zero secret bytes exposed to agent.',
     invariantRef: 'INV-05 · Multi-Encoding Scrub',
   });
 
