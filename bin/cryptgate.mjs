@@ -626,6 +626,15 @@ if (cmd === 'serve') {
       return;
     }
 
+    const whTestM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/webhook-test$/);
+    if (whTestM && method === 'POST') {
+      if (!checkOp(whTestM[1])) return;
+      const result = await manager.testWebhook(whTestM[1]);
+      res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result, null, 2));
+      return;
+    }
+
     const recM = rawUrl.match(/^\/api\/gates\/([^/?]+)\/receipt$/);
     if (recM && method === 'GET') {
       if (!checkOp(recM[1])) return;

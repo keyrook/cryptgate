@@ -840,4 +840,72 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(rawAfterRevoke).toContain('"encryptedSecret":null');
     expect(rawAfterRevoke).toContain('"encryptedWebhookUrl":null');
   });
+
+  it('enforces per-IP rate limiting (HTTP 429) on POST /api/gates and operator auth on webhook-test', async () => {
+    const coordinator = new GateCoordinator(undefined, undefined, { maxCreatePerMinute: 2 });
+    const env: WorkerEnv = {
+      GATE_COORDINATOR: {
+        idFromName: () => 'rate-test',
+        get: () => coordinator,
+      },
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    const makeCreate = (ip: string) =>
+      worker.fetch(
+        new Request('https://cryptgate.example/api/gates', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': ip,
+          },
+          body: JSON.stringify({
+            label: 'Rate Test Proxy',
+            upstreamKind: 'builtin-echo',
+            allowedPaths: ['/v1/*'],
+            readOnly: true,
+            maxCalls: 5,
+            ttlMinutes: 5,
+            requireApproval: false,
+          }),
+        }),
+        env,
+      );
+
+    const r1 = await makeCreate('203.0.113.10');
+    expect(r1.status).toBe(201);
+    const created = (await r1.json()) as { id: string; operatorToken: string };
+
+    const r2 = await makeCreate('203.0.113.10');
+    expect(r2.status).toBe(201);
+
+    // 3rd creation from same IP within 60s -> 429 RATE_LIMITED with Retry-After
+    const r3 = await makeCreate('203.0.113.10');
+    expect(r3.status).toBe(429);
+    expect(r3.headers.get('Retry-After')).toBeTruthy();
+    expect(await r3.text()).toContain('RATE_LIMITED');
+
+    // Different IP is unaffected
+    const otherIp = await makeCreate('203.0.113.99');
+    expect(otherIp.status).toBe(201);
+
+    // Unauthenticated webhook-test -> 401; operator-authed without webhook -> 400 clean error
+    const unauthWh = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/webhook-test`, {
+        method: 'POST',
+      }),
+      env,
+    );
+    expect(unauthWh.status).toBe(401);
+
+    const noWh = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/webhook-test`, {
+        method: 'POST',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env,
+    );
+    expect(noWh.status).toBe(400);
+    expect(await noWh.text()).toContain('No approval webhook');
+  });
 });

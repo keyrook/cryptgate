@@ -19,9 +19,9 @@
     "entry": "ui/dist/index.mjs",
     "pages": [
       {
-      "route": "/apps/cryptgate",
-      "label": "CryptGate",
-      "icon": "ShieldAlert"
+        "route": "/apps/cryptgate",
+        "label": "CryptGate",
+        "icon": "ShieldAlert"
       }
     ]
   },

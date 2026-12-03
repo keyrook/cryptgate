@@ -229,19 +229,26 @@ function extractWebhookHost(url: string | null | undefined): string | null {
   }
 }
 
+export interface WebhookDeliveryResult {
+  ok: boolean;
+  status?: number;
+  host?: string;
+  error?: string;
+}
+
 export type WebhookNotifier = (
   url: string,
   payload: Record<string, unknown>,
-) => Promise<void>;
+) => Promise<WebhookDeliveryResult | void>;
 
 async function defaultWebhookNotifier(
   url: string,
   payload: Record<string, unknown>,
-): Promise<void> {
+): Promise<WebhookDeliveryResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4_000);
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -251,8 +258,18 @@ async function defaultWebhookNotifier(
       redirect: 'manual',
       signal: controller.signal,
     });
-  } catch {
-    // Best-effort notification; never crash or unblock approval wait
+    return {
+      ok: res.ok,
+      status: res.status,
+      host: extractWebhookHost(url) ?? undefined,
+      ...(res.ok ? {} : { error: `Webhook returned HTTP ${res.status}.` }),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      host: extractWebhookHost(url) ?? undefined,
+      error: err instanceof Error ? err.message : 'Webhook request failed.',
+    };
   } finally {
     clearTimeout(timeout);
   }
@@ -881,6 +898,37 @@ export class LiveGateManager {
     }
 
     return { purgedSecrets, prunedGates, nextExpiryAt };
+  }
+
+  async testWebhook(gateId: string): Promise<WebhookDeliveryResult> {
+    const rec = this.gates.get(gateId);
+    if (!rec) return { ok: false, error: 'Proxy not found.' };
+    if (rec.revoked) return { ok: false, error: 'Cannot test webhook on a revoked proxy.' };
+    if (!rec.webhookUrl) {
+      return { ok: false, error: 'No approval webhook is configured on this proxy.' };
+    }
+    const host = extractWebhookHost(rec.webhookUrl) ?? undefined;
+    const summary = `CryptGate test notification (${rec.label}, /g/${rec.id}): approval webhook delivery verified. Zero credentials included.`;
+    try {
+      const res = await this.webhookNotifier(rec.webhookUrl, {
+        text: summary,
+        content: summary,
+        event: 'cryptgate.webhook_test',
+        gateId: rec.id,
+        label: rec.label,
+        timestamp: new Date().toISOString(),
+      });
+      if (res && typeof res === 'object' && 'ok' in res) {
+        return { ...res, host: res.host ?? host };
+      }
+      return { ok: true, status: 200, host };
+    } catch (err) {
+      return {
+        ok: false,
+        host,
+        error: err instanceof Error ? err.message : 'Webhook test failed.',
+      };
+    }
   }
 
   async exportSignedReceipt(gateId: string): Promise<SignedAuditReceipt | null> {

@@ -142,6 +142,14 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
       return;
     }
 
+    const webhookTestMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/webhook-test$/);
+    if (webhookTestMatch && method === 'POST') {
+      if (!enforceOperator(webhookTestMatch[1]!)) return;
+      const result = await sharedLiveGates.testWebhook(webhookTestMatch[1]!);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
     const receiptMatch = rawUrl.match(/^\/api\/gates\/([^/?]+)\/receipt$/);
     if (receiptMatch && method === 'GET') {
       if (!enforceOperator(receiptMatch[1]!)) return;

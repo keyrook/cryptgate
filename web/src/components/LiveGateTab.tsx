@@ -273,6 +273,11 @@ export function LiveGateTab({
   const [editStaticHeadersText, setEditStaticHeadersText] = useState('');
   const [editSecretValue, setEditSecretValue] = useState('');
   const [editWebhookUrl, setEditWebhookUrl] = useState('');
+  const [webhookCheck, setWebhookCheck] = useState<{
+    state: 'idle' | 'ok' | 'error';
+    message: string;
+  }>({ state: 'idle', message: '' });
+  const [testingWebhook, setTestingWebhook] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState<'ALL' | 'BLOCKED' | 'REDACTED' | 'ALLOWED'>('ALL');
@@ -1354,6 +1359,42 @@ export function LiveGateTab({
     return [...list, method];
   };
 
+  const handleTestWebhook = async () => {
+    if (!activeGate || !activeGate.hasWebhook || activeGate.revoked) return;
+    setTestingWebhook(true);
+    setWebhookCheck({ state: 'idle', message: '' });
+    try {
+      const res = await fetch(`/api/gates/${activeGate.id}/webhook-test`, {
+        method: 'POST',
+        headers: { 'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id) },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: number;
+        host?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok) {
+        setWebhookCheck({
+          state: 'ok',
+          message: `Test ping delivered to ${data.host ?? activeGate.webhookHost ?? 'webhook'} (HTTP ${data.status ?? 200}).`,
+        });
+      } else {
+        setWebhookCheck({
+          state: 'error',
+          message: data.error || `Webhook test failed (HTTP ${res.status}).`,
+        });
+      }
+    } catch (err) {
+      setWebhookCheck({
+        state: 'error',
+        message: err instanceof Error ? err.message : 'Webhook test failed.',
+      });
+    } finally {
+      setTestingWebhook(false);
+    }
+  };
+
   const handleOpenPolicyEditor = () => {
     if (!activeGate) return;
     if (editingPolicy) {
@@ -1847,6 +1888,7 @@ export function LiveGateTab({
                     setLastCall(null);
                     setEditingPolicy(false);
                     setSelectedEventId(null);
+                    setWebhookCheck({ state: 'idle', message: '' });
                   }}
                 >
                   <div className="case-row-top">
@@ -2076,9 +2118,23 @@ export function LiveGateTab({
                     }}
                   >
                     /g/{activeGate.id} · {activeGate.upstreamOrigin}
-                    {activeGate.hasWebhook && activeGate.webhookHost
-                      ? ` · webhook: ${activeGate.webhookHost}`
-                      : ''}
+                    {activeGate.hasWebhook && activeGate.webhookHost ? (
+                      <>
+                        {' · webhook: '}
+                        {activeGate.webhookHost}
+                        {!activeGate.revoked && (
+                          <button
+                            type="button"
+                            className="spec-inline-btn"
+                            style={{ marginLeft: 6 }}
+                            disabled={testingWebhook}
+                            onClick={() => void handleTestWebhook()}
+                          >
+                            {testingWebhook ? 'Sending...' : 'Test webhook'}
+                          </button>
+                        )}
+                      </>
+                    ) : null}
                   </div>
                   <h2 className="case-h2 provider-inline">
                     {(() => {
@@ -2373,6 +2429,15 @@ export function LiveGateTab({
                     </div>
                   )}
                 </form>
+              )}
+
+              {webhookCheck.state !== 'idle' && (
+                <div
+                  className={`verdict-strip ${webhookCheck.state === 'ok' ? 'clean' : 'possessed'}`}
+                  style={{ marginTop: 0, marginBottom: 12 }}
+                >
+                  <span>{webhookCheck.message}</span>
+                </div>
               )}
 
               <div className="code-box" style={{ marginBottom: 14 }}>

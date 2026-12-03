@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
 import { isLoopbackHost } from '@cryptgate/engine';
+import appManifest from '../../../app.json';
+import gatekeeperAgent from '../../../.kiro/agents/gatekeeper-ops.json';
+import secretScanHook from '../../../.kiro/hooks/secret-exorcist-on-save.json';
+import invariantTestHook from '../../../.kiro/hooks/invariant-test-gate.json';
 import { CryptGateCrewPanel } from '../../../ui/src/index.js';
 
 interface CrewBridgeTabProps {
@@ -7,73 +11,10 @@ interface CrewBridgeTabProps {
 }
 
 const MANIFEST_FILES: Record<string, string> = {
-  'app.json': JSON.stringify(
-    {
-      name: 'cryptgate',
-      version: '1.0.0',
-      displayName: 'CryptGate - Scoped API Proxy',
-      agents: ['agents/secret-exorcist.json', 'agents/gatekeeper-ops.json'],
-      skills: ['skills/zero-secret-ritual'],
-      crons: ['crons/nightly-secret-audit.json'],
-      ui: {
-        entry: 'ui/dist/index.mjs',
-        pages: [{ route: '/apps/cryptgate', label: 'CryptGate', icon: 'ShieldAlert' }],
-      },
-      permissions: {
-        api: ['/api/status', '/api/crons', '/api/notifications'],
-        events: ['notification', 'approval_requested'],
-        storage: true,
-        cron: true,
-        network: false,
-      },
-    },
-    null,
-    2,
-  ),
-  '.kiro/agents/gatekeeper-ops.json': JSON.stringify(
-    {
-      name: 'gatekeeper-ops',
-      description: 'Kiro CLI / Crew operations agent executing scoped API and 2FA calls via Passhold MCP.',
-      mcpServers: {
-        passhold: {
-          command: 'npx',
-          args: ['-y', '@keyrook/passhold-cli', 'mcp'],
-          env: { PASSHOLD_MACHINE_TOKEN: '${PASSHOLD_MACHINE_TOKEN}' },
-        },
-      },
-      tools: [
-        'passhold/list_items',
-        'passhold/http_request',
-        'passhold/run_command',
-        'passhold/get_totp',
-        'passhold/status',
-      ],
-    },
-    null,
-    2,
-  ),
-  '.kiro/hooks/secret-exorcist-on-save.json': JSON.stringify(
-    {
-      version: '1',
-      name: 'Secret Scan on Save',
-      enabled: true,
-      when: { type: 'fileEdited', patterns: ['**/*.ts', '**/*.tsx', '**/*.json', '**/.env*'] },
-      then: { type: 'runCommand', command: 'npm run scan:self' },
-    },
-    null,
-    2,
-  ),
-  '.kiro/hooks/invariant-test-gate.json': JSON.stringify(
-    {
-      version: '1',
-      name: 'Security Test Gate',
-      enabled: true,
-      when: { type: 'fileEdited', patterns: ['packages/engine/src/**/*.ts'] },
-      then: { type: 'runCommand', command: 'npm test' },
-    },
-    null,
-    2,
-  ),
+  'app.json': JSON.stringify(appManifest, null, 2),
+  '.kiro/agents/gatekeeper-ops.json': JSON.stringify(gatekeeperAgent, null, 2),
+  '.kiro/hooks/secret-exorcist-on-save.json': JSON.stringify(secretScanHook, null, 2),
+  '.kiro/hooks/invariant-test-gate.json': JSON.stringify(invariantTestHook, null, 2),
 };
 
 const MANIFEST_LABELS: Record<string, string> = {

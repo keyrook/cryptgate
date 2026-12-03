@@ -247,9 +247,16 @@ export class GateCoordinator {
   private manager: LiveGateManager;
   private ready: Promise<void>;
   private storage?: DurableObjectStateLike['storage'];
+  private createRateBuckets = new Map<string, number[]>();
+  private maxCreatePerMinute: number;
 
-  constructor(ctx?: DurableObjectStateLike, env?: WorkerEnv) {
+  constructor(
+    ctx?: DurableObjectStateLike,
+    env?: WorkerEnv,
+    options?: { maxCreatePerMinute?: number },
+  ) {
     this.storage = ctx?.storage;
+    this.maxCreatePerMinute = options?.maxCreatePerMinute ?? 30;
     const sql = ctx?.storage?.sql;
     if (!sql) {
       this.manager = new LiveGateManager();
@@ -382,6 +389,48 @@ export class GateCoordinator {
     await this.sweepAndScheduleAlarm(now);
   }
 
+  private checkCreateRateLimit(request: Request, now = Date.now()): Response | null {
+    const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
+    const xff = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
+    const clientKey = cfIp || xff || 'anonymous';
+    const windowStart = now - 60_000;
+
+    if (this.createRateBuckets.size > 500) {
+      for (const [k, stamps] of this.createRateBuckets.entries()) {
+        if (stamps.every((t) => t <= windowStart)) this.createRateBuckets.delete(k);
+      }
+    }
+
+    const recent = (this.createRateBuckets.get(clientKey) ?? []).filter((t) => t > windowStart);
+    if (recent.length >= this.maxCreatePerMinute) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000));
+      return new Response(
+        JSON.stringify(
+          {
+            error: 'RATE_LIMITED',
+            message: `Proxy creation limit reached (${this.maxCreatePerMinute}/min per client). Retry in ${retryAfterSec}s.`,
+          },
+          null,
+          2,
+        ),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+            'Retry-After': String(retryAfterSec),
+            ...corsHeaders(),
+          },
+        },
+      );
+    }
+
+    recent.push(now);
+    this.createRateBuckets.set(clientKey, recent);
+    return null;
+  }
+
   private checkOperator(gateId: string, request: Request): Response | null {
     const token = request.headers.get('X-CryptGate-Operator-Token');
     const auth = this.manager.verifyOperator(gateId, token);
@@ -418,6 +467,8 @@ export class GateCoordinator {
       return jsonResponse(200, { gates: this.manager.listSnapshotsForTokens(tokens) });
     }
     if (path === '/api/gates' && method === 'POST') {
+      const rateErr = this.checkCreateRateLimit(request);
+      if (rateErr) return rateErr;
       const bodyRes = await readLimitedText(request);
       if (!bodyRes.ok) return bodyRes.response;
       try {
@@ -456,6 +507,14 @@ export class GateCoordinator {
       const snap = this.manager.revokeGate(revMatch[1]!);
       await this.manager.flushPersistence();
       return snap ? jsonResponse(200, snap) : jsonResponse(404, { error: 'Gate not found' });
+    }
+
+    const webhookTestMatch = path.match(/^\/api\/gates\/([^/]+)\/webhook-test$/);
+    if (webhookTestMatch && method === 'POST') {
+      const authErr = this.checkOperator(webhookTestMatch[1]!, request);
+      if (authErr) return authErr;
+      const result = await this.manager.testWebhook(webhookTestMatch[1]!);
+      return jsonResponse(result.ok ? 200 : 400, result);
     }
 
     const receiptMatch = path.match(/^\/api\/gates\/([^/]+)\/receipt$/);

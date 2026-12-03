@@ -633,5 +633,13 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     mgr.decideApproval(gate.id, ticketId, 'approve');
     const res = await pendingCall;
     expect(res.status).toBe(200);
+
+    // Operator-triggered testWebhook delivers zero-secret ping and returns host/status
+    const testPing = await mgr.testWebhook(gate.id);
+    expect(testPing.ok).toBe(true);
+    expect(testPing.host).toBe('hooks.slack.com');
+    expect(notifications).toHaveLength(2);
+    expect(notifications[1]!.payload.event).toBe('cryptgate.webhook_test');
+    expect(JSON.stringify(notifications[1]!.payload)).not.toContain(gateSecret);
   });
 });

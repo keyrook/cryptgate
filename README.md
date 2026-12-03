@@ -25,7 +25,7 @@ Requests are checked against your allowed paths and HTTP methods, optionally pau
 
 ```bash
 npm install
-npm test            # 52 Vitest tests (Worker DO, AES-GCM, alarm purge, PATCH policy/TTL/rotate, webhooks, SARIF, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
+npm test            # 53 Vitest tests (Worker DO, AES-GCM, alarm purge, rate-limit, PATCH policy/TTL/rotate, webhooks, SARIF, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
 npm run typecheck   # TypeScript check across all workspaces
 npm run scan:self   # Secret scan across the repo
 npm run build       # Build engine, web app, and Kiro Crew UI
