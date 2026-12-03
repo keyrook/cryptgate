@@ -2,9 +2,9 @@
   "name": "cryptgate",
   "version": "1.0.0",
   "displayName": "CryptGate - Scoped API Proxy",
-  "description": "Scoped temporary API proxies, Streamable HTTP MCP server, human approval gates, and secret scanner for Kiro Crew powered by @keyrook/passhold-cli.",
+  "description": "Scoped temporary API proxies, Streamable HTTP MCP server, live human approvals, and offline secret scanner for Kiro Crew (standalone or paired with @keyrook/passhold-cli).",
   "author": "Keyrook",
-  "homepage": "https://keyrook.com/agents/",
+  "homepage": "https://cryptgate.keyrook-labs.workers.dev",
   "agents": [
     "agents/secret-exorcist.json",
     "agents/gatekeeper-ops.json"
@@ -37,6 +37,6 @@
     ],
     "storage": true,
     "cron": true,
-    "network": false
+    "network": true
   }
 }

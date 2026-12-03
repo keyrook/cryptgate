@@ -153,7 +153,8 @@ describe('Kiro Crew App & .kiro/ Workspace Integrity', () => {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
     expect(manifest.name).toBe('cryptgate');
-    expect(manifest.permissions.network).toBe(false);
+    expect(manifest.permissions.network).toBe(true);
+    expect(manifest.ui?.entry).toBe('ui/dist/index.mjs');
     expect(Array.isArray(manifest.agents)).toBe(true);
     expect(manifest.agents.length).toBeGreaterThanOrEqual(2);
 
