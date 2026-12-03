@@ -51,17 +51,17 @@ export function AuditLedger({
       <div className="section-bar">
         <div>
           <span className="eyebrow">
-            Signed Audit Ledger ({entries.length}) · {keyId ?? 'initializing WebCrypto key…'}
+            Signed audit log ({entries.length}) · {keyId ?? 'initializing key...'}
           </span>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="act act-solid"
             onClick={onVerifyChain}
             disabled={entries.length === 0}
           >
-            Verify ECDSA Chain
+            Verify signatures
           </button>
           <button
             type="button"
@@ -69,7 +69,7 @@ export function AuditLedger({
             onClick={onToggleTamper}
             disabled={entries.length === 0}
           >
-            {tamperedMode ? 'Restore Intact Log' : 'Simulate Tamper'}
+            {tamperedMode ? 'Restore log' : 'Test tamper'}
           </button>
           <button
             type="button"
@@ -77,7 +77,7 @@ export function AuditLedger({
             onClick={handleExport}
             disabled={entries.length === 0}
           >
-            Export Signed JSON
+            Download JSON
           </button>
           <button
             type="button"
@@ -97,16 +97,16 @@ export function AuditLedger({
         >
           <span>
             {verification.valid
-              ? `CHAIN INTACT · ${verification.checkedCount}/${entries.length} SIGNATURES VERIFIED`
-              : `TAMPER DETECTED AT ENTRY #${verification.brokenAtSeq}`}
+              ? `Chain verified · ${verification.checkedCount}/${entries.length} signatures valid`
+              : `Tamper detected at entry #${verification.brokenAtSeq}`}
           </span>
           <span style={{ fontWeight: 400 }}>{verification.reason}</span>
         </div>
       )}
 
       {entries.length === 0 ? (
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-3)' }}>
-          No signed events recorded yet. Select a case file or click Run all 6.
+        <div style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
+          No signed events recorded yet. Select a test case or click Run all 7.
         </div>
       ) : (
         <table className="ledger-table">

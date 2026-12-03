@@ -166,6 +166,35 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
       return;
     }
 
+    if (getMatch && method === 'PATCH') {
+      if (!enforceOperator(getMatch[1]!)) return;
+      try {
+        const patch = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
+        const snap = sharedLiveGates.updateGatePolicy(getMatch[1]!, {
+          paused: typeof patch.paused === 'boolean' ? patch.paused : undefined,
+          allowedPaths: Array.isArray(patch.allowedPaths)
+            ? patch.allowedPaths.map((p) => String(p))
+            : undefined,
+          readOnly: typeof patch.readOnly === 'boolean' ? patch.readOnly : undefined,
+          requireApproval:
+            typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
+          maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
+          clearSessionApproval:
+            typeof patch.clearSessionApproval === 'boolean'
+              ? patch.clearSessionApproval
+              : undefined,
+        });
+        if (!snap) {
+          sendJson(res, 404, { error: 'Gate not found' });
+          return;
+        }
+        sendJson(res, 200, snap);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid policy patch' });
+      }
+      return;
+    }
+
     // 3a. REAL LIVE DISPOSABLE MCP ENDPOINT (`/g/:gateId/mcp`)
     const mcpMatch = rawUrl.match(/^\/g\/([^/?]+)\/mcp$/);
     if (mcpMatch && method === 'POST') {

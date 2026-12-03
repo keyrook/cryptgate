@@ -1,8 +1,8 @@
 {
   "name": "cryptgate",
   "version": "1.0.0",
-  "displayName": "CryptGate — Zero-Secret Guard",
-  "description": "Zero-secret MCP security gate, approval seal, and secret exorcist for Kiro Crew powered by @keyrook/passhold-cli.",
+  "displayName": "CryptGate - Scoped API Proxy",
+  "description": "Scoped temporary API proxies, Streamable HTTP MCP server, human approval gates, and secret scanner for Kiro Crew powered by @keyrook/passhold-cli.",
   "author": "Keyrook",
   "homepage": "https://keyrook.com/agents/",
   "agents": [
@@ -19,9 +19,9 @@
     "entry": "ui/dist/index.mjs",
     "pages": [
       {
-        "route": "/apps/cryptgate",
-        "label": "CryptGate Guard",
-        "icon": "ShieldAlert"
+      "route": "/apps/cryptgate",
+      "label": "CryptGate",
+      "icon": "ShieldAlert"
       }
     ]
   },

@@ -357,4 +357,51 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     expect(objCall.body).toContain('claude-3-7-sonnet');
     expect(objCall.body).not.toContain(secret);
   });
+
+  it('supports live pause/resume (HTTP 423) and hot policy updates without rotating proxy URL', async () => {
+    const mgr = new LiveGateManager();
+    const gate = mgr.createGate({
+      label: 'Editable Proxy',
+      upstreamKind: 'builtin-echo',
+      allowedPaths: ['/v1/customers/*'],
+      readOnly: true,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: false,
+    });
+
+    // Pause proxy -> returns HTTP 423 GATE_PAUSED
+    const pausedSnap = mgr.updateGatePolicy(gate.id, { paused: true });
+    expect(pausedSnap?.paused).toBe(true);
+    const blockedPaused = await mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/cus_1',
+      headers: {},
+    });
+    expect(blockedPaused.status).toBe(423);
+    expect(blockedPaused.event.reasonCode).toBe('GATE_PAUSED');
+
+    // Resume and expand policy to allow POST /v1/invoices/*
+    const updatedSnap = mgr.updateGatePolicy(gate.id, {
+      paused: false,
+      readOnly: false,
+      allowedPaths: ['/v1/customers/*', '/v1/invoices/*'],
+    });
+    expect(updatedSnap?.paused).toBe(false);
+    expect(updatedSnap?.readOnly).toBe(false);
+    expect(updatedSnap?.allowedPaths).toEqual(['/v1/customers/*', '/v1/invoices/*']);
+
+    const postAllowed = await mgr.handleProxyCall(gate.id, {
+      method: 'POST',
+      rawPathAndQuery: '/v1/invoices/inv_9',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'paid' }),
+    });
+    expect(postAllowed.status).toBe(200);
+    expect(postAllowed.body).toContain('inv_9');
+
+    // Revoked gates cannot be modified
+    mgr.revokeGate(gate.id);
+    expect(() => mgr.updateGatePolicy(gate.id, { paused: false })).toThrow('Cannot modify a revoked proxy.');
+  });
 });

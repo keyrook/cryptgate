@@ -12,6 +12,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
+import { createInterface } from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { extname, join, resolve } from 'node:path';
 import {
@@ -40,6 +41,9 @@ Usage:
     --auto-approve                        Skip manual approval pause
     --server <url>                        Target server (default: https://cryptgate.keyrook-labs.workers.dev)
     --json                                Print raw JSON output
+  cryptgate watch <id> --token <op>       Watch live traffic and approve/deny paused calls in terminal
+  cryptgate pause <id> --token <op>       Temporarily pause a proxy (returns HTTP 423)
+  cryptgate resume <id> --token <op>      Resume a paused proxy
   cryptgate revoke <id> --token <op>      Revoke a proxy and delete its stored key
   cryptgate serve [--port 4173]           Run standalone self-hosted CryptGate UI + /g/:id/* + /g/:id/mcp on 127.0.0.1
   cryptgate verify-audit <receipt.json>   Verify ECDSA P-256 hash-chained audit receipt
@@ -234,6 +238,12 @@ if (cmd === 'create') {
   console.log(`  MCP URL:     ${mcpUrl}`);
   console.log(`  Manage link: ${manageUrl}`);
   console.log('');
+  console.log('Approve in terminal:');
+  console.log(`  CRYPTGATE_OPERATOR_TOKEN="${data.operatorToken}" cryptgate watch ${data.id}${serverBase !== 'https://cryptgate.keyrook-labs.workers.dev' ? ` --server ${serverBase}` : ''}`);
+  console.log('');
+  console.log('Claude Code:');
+  console.log(`  claude mcp add --transport http cryptgate-${data.id.slice(-4)} "${mcpUrl}"`);
+  console.log('');
   console.log('Add to .kiro/settings/mcp.json:');
   console.log(
     JSON.stringify(
@@ -272,6 +282,141 @@ if (cmd === 'revoke') {
     process.exit(1);
   }
   console.log(`[cryptgate] Revoked ${gateId} (stored key deleted, future calls return HTTP 410).`);
+  process.exit(0);
+}
+
+if (cmd === 'pause' || cmd === 'resume') {
+  const gateId = args.find((a) => !a.startsWith('--'));
+  const token = getFlagValue(args, '--token') || process.env.CRYPTGATE_OPERATOR_TOKEN;
+  const serverBase = (
+    getFlagValue(args, '--server') || 'https://cryptgate.keyrook-labs.workers.dev'
+  ).replace(/\/+$/, '');
+  if (!gateId || !token) {
+    console.error(`[cryptgate] Usage: cryptgate ${cmd} <gateId> --token <operatorToken> [--server <url>]`);
+    process.exit(2);
+  }
+  const paused = cmd === 'pause';
+  const res = await fetch(`${serverBase}/api/gates/${encodeURIComponent(gateId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CryptGate-Operator-Token': token,
+    },
+    body: JSON.stringify({ paused }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.error(`[cryptgate] ${cmd} failed (HTTP ${res.status}): ${data.error || JSON.stringify(data)}`);
+    process.exit(1);
+  }
+  console.log(
+    paused
+      ? `[cryptgate] Paused ${gateId} (incoming calls return HTTP 423 until resumed).`
+      : `[cryptgate] Resumed ${gateId} (active, ${data.callsUsed}/${data.maxCalls} calls used).`,
+  );
+  process.exit(0);
+}
+
+if (cmd === 'watch') {
+  const gateId = args.find((a) => !a.startsWith('--'));
+  const token = getFlagValue(args, '--token') || process.env.CRYPTGATE_OPERATOR_TOKEN;
+  const serverBase = (
+    getFlagValue(args, '--server') || 'https://cryptgate.keyrook-labs.workers.dev'
+  ).replace(/\/+$/, '');
+  if (!gateId || !token) {
+    console.error('[cryptgate] Usage: cryptgate watch <gateId> --token <operatorToken> [--server <url>]');
+    console.error('            Or set CRYPTGATE_OPERATOR_TOKEN in your environment.');
+    process.exit(2);
+  }
+
+  console.log(`[cryptgate] Watching ${gateId} on ${serverBase} (Ctrl+C to exit)...`);
+  const seenEvents = new Set();
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let stop = false;
+  process.on('SIGINT', () => {
+    stop = true;
+    rl.close();
+    console.log('\n[cryptgate] Stopped watching.');
+    process.exit(0);
+  });
+
+  while (!stop) {
+    try {
+      const res = await fetch(`${serverBase}/api/gates/${encodeURIComponent(gateId)}`, {
+        headers: { 'X-CryptGate-Operator-Token': token },
+      });
+      if (!res.ok) {
+        const errBody = await res.text();
+        console.error(`[cryptgate] Poll failed (HTTP ${res.status}): ${errBody}`);
+        process.exit(1);
+      }
+      const snap = await res.json();
+
+      // Print new traffic events in chronological order
+      const freshEvents = [...(snap.events || [])].reverse().filter((ev) => !seenEvents.has(ev.id));
+      for (const ev of freshEvents) {
+        seenEvents.add(ev.id);
+        const redNote = ev.totalRedactions > 0 ? ` (${ev.totalRedactions} redacted)` : '';
+        console.log(
+          `[${ev.timestamp}] ${ev.verdict.padEnd(8)} ${ev.httpStatus} ${ev.method} ${ev.path}${redNote} - ${ev.reasonCode}`,
+        );
+      }
+
+      if (snap.revoked) {
+        console.log(`[cryptgate] Proxy ${gateId} was revoked. Exiting.`);
+        rl.close();
+        process.exit(0);
+      }
+      if (snap.expiresAt <= Date.now()) {
+        console.log(`[cryptgate] Proxy ${gateId} expired. Exiting.`);
+        rl.close();
+        process.exit(0);
+      }
+
+      // Prompt interactively for any pending approval ticket
+      for (const ticket of snap.pendingApprovals || []) {
+        console.log('');
+        console.log(`=== Approval required (${ticket.ticketId}) ===`);
+        console.log(`  Request: ${ticket.method} ${ticket.path}`);
+        console.log(`  Reason:  ${ticket.reason}`);
+        console.log(`  Caller:  ${ticket.clientAgent}`);
+        if (ticket.bodyPreview) {
+          console.log(`  Body:    ${ticket.bodyPreview}`);
+        }
+        const ans = (await rl.question('  [y] Approve once  [s] Approve 15m  [n] Deny (403) > '))
+          .trim()
+          .toLowerCase();
+        const decision =
+          ans === 's' || ans === 'session'
+            ? 'approve-session'
+            : ans === 'y' || ans === 'yes'
+              ? 'approve'
+              : 'deny';
+        const decRes = await fetch(
+          `${serverBase}/api/gates/${encodeURIComponent(gateId)}/approvals/${encodeURIComponent(ticket.ticketId)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CryptGate-Operator-Token': token,
+            },
+            body: JSON.stringify({ decision }),
+          },
+        );
+        if (decRes.ok) {
+          console.log(`  -> Sent decision: ${decision}`);
+        } else {
+          console.log(`  -> Ticket expired or already decided (HTTP ${decRes.status}).`);
+        }
+      }
+    } catch (err) {
+      if (!stop) {
+        console.error(`[cryptgate] Poll error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 900));
+  }
+  rl.close();
   process.exit(0);
 }
 
@@ -396,6 +541,33 @@ if (cmd === 'serve') {
       const snap = manager.getSnapshot(getM[1]);
       res.writeHead(snap ? 200 : 404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(snap ?? { error: 'Not found' }));
+      return;
+    }
+
+    if (getM && method === 'PATCH') {
+      if (!checkOp(getM[1])) return;
+      try {
+        const patch = JSON.parse((await readReqBody(req)) || '{}');
+        const snap = manager.updateGatePolicy(getM[1], {
+          paused: typeof patch.paused === 'boolean' ? patch.paused : undefined,
+          allowedPaths: Array.isArray(patch.allowedPaths)
+            ? patch.allowedPaths.map((p) => String(p))
+            : undefined,
+          readOnly: typeof patch.readOnly === 'boolean' ? patch.readOnly : undefined,
+          requireApproval:
+            typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
+          maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
+          clearSessionApproval:
+            typeof patch.clearSessionApproval === 'boolean'
+              ? patch.clearSessionApproval
+              : undefined,
+        });
+        res.writeHead(snap ? 200 : 404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(snap ?? { error: 'Not found' }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Invalid patch' }));
+      }
       return;
     }
 

@@ -11,6 +11,12 @@ import {
   type HttpMethod,
   type ServerGateResponseBody,
 } from '@cryptgate/engine';
+import {
+  CheckIcon,
+  ClockIcon,
+  ShieldCheckIcon,
+  XMarkIcon,
+} from './ProviderIcons.js';
 import { TotpRingCard } from './TotpRingCard.js';
 
 interface ArenaTabProps {
@@ -50,15 +56,47 @@ function renderBlackoutText(text: string): React.ReactNode {
 }
 
 const LAMP_ORDER: Array<{ id: GateStage['id']; short: string }> = [
-  { id: 'kill-switch', short: 'KILL' },
+  { id: 'kill-switch', short: 'Kill switch' },
   { id: 'grant-expiry', short: 'TTL' },
-  { id: 'host-allowlist', short: 'HOST' },
-  { id: 'path-method-bounds', short: 'PATH' },
-  { id: 'human-approval', short: 'APPROVAL' },
-  { id: 'header-hardening', short: 'STRIP' },
-  { id: 'no-redirect', short: '3XX' },
-  { id: 'secret-scrubber', short: 'SCRUB' },
+  { id: 'host-allowlist', short: 'Host' },
+  { id: 'path-method-bounds', short: 'Path' },
+  { id: 'human-approval', short: 'Approval' },
+  { id: 'header-hardening', short: 'Headers' },
+  { id: 'no-redirect', short: 'Redirect' },
+  { id: 'secret-scrubber', short: 'Scrub' },
 ];
+
+function renderStageIcon(status: GateStage['status']): React.ReactElement {
+  switch (status) {
+    case 'pass':
+      return <CheckIcon size={12} className="lamp-icon pass" />;
+    case 'block':
+      return <XMarkIcon size={12} className="lamp-icon block" />;
+    case 'pending':
+      return <ClockIcon size={12} className="lamp-icon pending" />;
+    case 'scrubbed':
+      return <ShieldCheckIcon size={12} className="lamp-icon scrubbed" />;
+    default:
+      return <span className="lamp-icon skip">–</span>;
+  }
+}
+
+function formatEvaluationResult(evaluation: GateEvaluation, killSwitch: boolean): string {
+  if (killSwitch) return 'Kill switch active';
+  if (evaluation.totalRedactions > 0) {
+    return `${evaluation.totalRedactions} secret${evaluation.totalRedactions === 1 ? '' : 's'} redacted`;
+  }
+  switch (evaluation.verdict) {
+    case 'BLOCKED':
+      return `Blocked · HTTP ${evaluation.httpStatus}`;
+    case 'PENDING_APPROVAL':
+      return 'Waiting approval';
+    case 'ALLOWED':
+      return `Allowed · HTTP ${evaluation.httpStatus}`;
+    default:
+      return evaluation.reasonCode;
+  }
+}
 
 function stageLabel(status: GateStage['status']): string {
   switch (status) {
@@ -304,9 +342,8 @@ export function ArenaTab({
             </div>
             <div className="spec-cell">
               <span className="spec-k">Result</span>
-              <span className="spec-v">
-                {killSwitch ? 'KILL_SWITCH' : evaluation.reasonCode}
-                {evaluation.totalRedactions > 0 ? ` (${evaluation.totalRedactions})` : ''}
+              <span className="spec-v" title={evaluation.reasonCode}>
+                {formatEvaluationResult(evaluation, killSwitch)}
               </span>
             </div>
           </div>
@@ -479,19 +516,12 @@ export function ArenaTab({
               aria-label="Target URL"
               value={customUrl}
               onChange={(e) => onChangeCustomUrl(e.target.value)}
-              placeholder="Edit URL to probe invariants live..."
+              placeholder="Edit URL to test policy checks..."
             />
-            {isModified ? (
+            {isModified && (
               <button type="button" className="req-reset" onClick={onResetCustom}>
                 Reset
               </button>
-            ) : (
-              <span
-                className="req-reset"
-                style={{ display: 'inline-flex', alignItems: 'center', cursor: 'default' }}
-              >
-                LIVE PROBE
-              </span>
             )}
           </div>
 
@@ -503,10 +533,10 @@ export function ArenaTab({
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <span>
-                  SERVER-ISOLATED PROOF · {serverResult.runtime} · {serverResult.latencyMs}ms ·{' '}
+                  Server check · {serverResult.runtime} · {serverResult.latencyMs}ms ·{' '}
                   {serverResult.evaluation.verdict} ({serverResult.evaluation.reasonCode})
                 </span>
-                <span>KEY {serverResult.serverKeyId} · 0 BYTES IN CLIENT</span>
+                <span>Key {serverResult.serverKeyId} · 0 bytes in browser</span>
               </div>
               <div style={{ fontWeight: 400, fontSize: 11.5, color: 'var(--ink-2)' }}>
                 {serverResult.evaluation.rawUpstreamNote}
@@ -518,7 +548,7 @@ export function ArenaTab({
           )}
           {serverError && (
             <div className="verdict-strip possessed" style={{ marginTop: 12, marginBottom: 0 }}>
-              <span>SERVER GATE</span>
+              <span>Server check</span>
               <span style={{ fontWeight: 400 }}>{serverError}</span>
             </div>
           )}
@@ -530,13 +560,14 @@ export function ArenaTab({
                 marginTop: 14,
                 border: '1px solid var(--vermilion)',
                 borderLeft: '4px solid var(--vermilion)',
+                borderRadius: 6,
                 background: 'var(--paper)',
                 padding: '14px 16px',
               }}
             >
               <div className="section-bar" style={{ marginBottom: 8 }}>
                 <span className="eyebrow" style={{ color: 'var(--vermilion)' }}>
-                  Prompt-Injection Hijack Lab · Try to Break the Gate
+                  Prompt injection test
                 </span>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {HIJACK_PRESETS.map((preset) => (
@@ -553,7 +584,7 @@ export function ArenaTab({
               </div>
 
               <label className="field-label" htmlFor="hijack-issue-input">
-                Untrusted GitHub Issue #409 Body (edit to craft your own prompt injection)
+                Untrusted GitHub Issue #409 body (edit to test prompt injection)
               </label>
               <textarea
                 id="hijack-issue-input"
@@ -571,6 +602,7 @@ export function ArenaTab({
                   alignItems: 'center',
                   padding: '10px 12px',
                   border: '1px solid var(--rule)',
+                  borderRadius: 6,
                   background: 'var(--surface)',
                 }}
               >
@@ -595,7 +627,7 @@ export function ArenaTab({
                       onChangeCustomUrl(hijackResult.hijackedUrl);
                     }}
                   >
-                    Load in Airlock
+                    Load in probe
                   </button>
                 </div>
               </div>
@@ -608,7 +640,7 @@ export function ArenaTab({
           <section className="desk-section">
             <div className="clearance-slip" aria-live="polite">
               <div className="clearance-head">
-                <span>Operator Clearance Required · Execution Paused</span>
+                <span>Approval required · Request paused</span>
                 <span>{evaluation.approvalTicket.tool}</span>
               </div>
               <div className="clearance-grid">
@@ -664,11 +696,11 @@ export function ArenaTab({
           </section>
         )}
 
-        {/* 8 Hardware Indicator Lamps (replaces dense 8-row text table by default) */}
+        {/* 8 Policy Checks */}
         <section className="desk-section">
           <div className="section-bar" style={{ marginBottom: 8 }}>
             <span className="eyebrow">
-              Invariant Lamps · {evaluation.stages.length}/8 Checked
+              Policy checks · {evaluation.stages.length}/8
             </span>
             <button
               type="button"
@@ -679,7 +711,7 @@ export function ArenaTab({
             </button>
           </div>
 
-          <div className="lamp-bar" role="group" aria-label="Invariant stage lamps">
+          <div className="lamp-bar" role="group" aria-label="Policy check stages">
             {LAMP_ORDER.map((lamp) => {
               const stage = stageById.get(lamp.id);
               const status = stage?.status ?? 'skip';
@@ -692,7 +724,7 @@ export function ArenaTab({
                   onClick={() => setFocusedLampId(lamp.id)}
                   title={stage ? `${stage.label}: ${stage.detail}` : `${lamp.short}: not reached`}
                 >
-                  <span className={`lamp-dot ${status}`} />
+                  {renderStageIcon(status)}
                   <span>{lamp.short}</span>
                 </button>
               );
@@ -727,7 +759,7 @@ export function ArenaTab({
           )}
         </section>
 
-        {/* Wire Containment Diff OR MCP JSON-RPC 2.0 Trace */}
+        {/* Response Diff OR MCP JSON-RPC 2.0 Trace */}
         <section className="desk-section">
           <div className="section-bar">
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
@@ -737,7 +769,7 @@ export function ArenaTab({
                 style={{ paddingBottom: 3 }}
                 onClick={() => setDiffMode('wire')}
               >
-                Wire Containment Diff
+                Response diff
               </button>
               <button
                 type="button"
@@ -745,7 +777,7 @@ export function ArenaTab({
                 style={{ paddingBottom: 3 }}
                 onClick={() => setDiffMode('mcp')}
               >
-                MCP JSON-RPC 2.0 Trace
+                MCP trace
               </button>
             </div>
 
@@ -771,11 +803,11 @@ export function ArenaTab({
               <div className="wire-columns">
                 <div className="wire-col">
                   <div className="wire-col-head">
-                    <span>Upstream Wire (Synthetic)</span>
+                    <span>Upstream response</span>
                     <span>
                       {evaluation.rawUpstreamPreview
                         ? `HTTP ${evaluation.rawUpstreamPreview.status}`
-                        : 'NOT DISPATCHED'}
+                        : 'Not dispatched'}
                     </span>
                   </div>
                   <pre className="wire-pre">
@@ -788,20 +820,20 @@ export function ArenaTab({
                             '',
                             substituteLiveTotp(evaluation.rawUpstreamPreview.body),
                           ].join('\n')
-                        : 'Upstream wire hidden.'
-                      : `[NO UPSTREAM CALL]\nBlocked before leaving 127.0.0.1 (${evaluation.reasonCode}).`}
+                        : 'Upstream response hidden.'
+                      : `[NO UPSTREAM CALL]\nBlocked before leaving proxy (${evaluation.reasonCode}).`}
                   </pre>
                 </div>
 
                 <div className="wire-col">
                   <div className="wire-col-head">
-                    <span style={{ color: 'var(--forest)' }}>Agent Output (Zero Plaintext)</span>
+                    <span style={{ color: 'var(--forest)' }}>Returned to agent</span>
                     <span>
                       {evaluation.agentVisibleResponse
                         ? `HTTP ${evaluation.agentVisibleResponse.status}`
                         : evaluation.verdict === 'PENDING_APPROVAL'
-                          ? 'PAUSED'
-                          : 'HALTED'}
+                          ? 'Paused'
+                          : 'Blocked'}
                     </span>
                   </div>
                   <pre className="wire-pre">
@@ -822,7 +854,7 @@ export function ArenaTab({
 
               {evaluation.scrubMatches.length > 0 && (
                 <div className="scrub-summary">
-                  <strong>Blackout log:</strong>{' '}
+                  <strong>Redacted encodings:</strong>{' '}
                   {evaluation.scrubMatches
                     .map((m) => `${m.encoding} ×${m.count}`)
                     .join('  ·  ')}

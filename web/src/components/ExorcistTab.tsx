@@ -10,6 +10,17 @@ import {
   type SecretFinding,
 } from '@cryptgate/engine';
 import type { LiveGateSeed } from './LiveGateTab.js';
+import { GitHubIcon, ProviderIcon, type ProviderIconKind } from './ProviderIcons.js';
+
+function detectFindingProvider(finding: SecretFinding): ProviderIconKind | null {
+  const hay = `${finding.kind} ${finding.variableName ?? ''}`.toLowerCase();
+  if (hay.includes('stripe')) return 'stripe';
+  if (hay.includes('github')) return 'github';
+  if (hay.includes('openai')) return 'openai';
+  if (hay.includes('anthropic') || hay.includes('claude')) return 'anthropic';
+  if (hay.includes('npm')) return 'npm';
+  return null;
+}
 
 interface ExorcistTabProps {
   onSealInLiveGate?: (seed: LiveGateSeed) => void;
@@ -19,7 +30,7 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
   const haystack = `${finding.kind} ${finding.variableName ?? ''}`.toLowerCase();
   if (haystack.includes('stripe')) {
     return {
-      label: `Scoped Stripe Gate (${finding.variableName || 'STRIPE'})`,
+      label: `Stripe proxy (${finding.variableName || 'STRIPE'})`,
       upstreamKind: 'https-api',
       upstreamOrigin: 'https://api.stripe.com',
       allowedPaths: '/v1/customers/*, /v1/invoices/*',
@@ -27,12 +38,12 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerPrefix: 'Bearer ',
       readOnly: true,
       requireApproval: true,
-      note: `Quarantined ${finding.kind} (line ${finding.line}) into a scoped read-only Stripe gate.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}). Paste the key above to create a scoped read-only Stripe proxy.`,
     };
   }
   if (haystack.includes('anthropic') || haystack.includes('claude')) {
     return {
-      label: `Scoped Anthropic Gate (${finding.variableName || 'ANTHROPIC'})`,
+      label: `Anthropic proxy (${finding.variableName || 'ANTHROPIC'})`,
       upstreamKind: 'https-api',
       upstreamOrigin: 'https://api.anthropic.com',
       allowedPaths: '/v1/messages',
@@ -40,12 +51,12 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerPrefix: '',
       readOnly: false,
       requireApproval: true,
-      note: `Quarantined ${finding.kind} (line ${finding.line}) with x-api-key header injection.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) using x-api-key header injection.`,
     };
   }
   if (haystack.includes('openai')) {
     return {
-      label: `Scoped OpenAI Gate (${finding.variableName || 'OPENAI'})`,
+      label: `OpenAI proxy (${finding.variableName || 'OPENAI'})`,
       upstreamKind: 'https-api',
       upstreamOrigin: 'https://api.openai.com',
       allowedPaths: '/v1/models, /v1/responses',
@@ -53,12 +64,12 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerPrefix: 'Bearer ',
       readOnly: false,
       requireApproval: true,
-      note: `Quarantined ${finding.kind} (line ${finding.line}) into an approval-gated OpenAI proxy.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into an approval-gated OpenAI proxy.`,
     };
   }
   if (haystack.includes('github')) {
     return {
-      label: `Scoped GitHub Gate (${finding.variableName || 'GITHUB'})`,
+      label: `GitHub proxy (${finding.variableName || 'GITHUB'})`,
       upstreamKind: 'https-api',
       upstreamOrigin: 'https://api.github.com',
       allowedPaths: '/repos/*, /user',
@@ -66,12 +77,12 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerPrefix: 'Bearer ',
       readOnly: true,
       requireApproval: true,
-      note: `Quarantined ${finding.kind} (line ${finding.line}) into a read-only GitHub API gate.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into a read-only GitHub API proxy.`,
     };
   }
   if (haystack.includes('cloudflare')) {
     return {
-      label: `Scoped Cloudflare Gate (${finding.variableName || 'CLOUDFLARE'})`,
+      label: `Cloudflare proxy (${finding.variableName || 'CLOUDFLARE'})`,
       upstreamKind: 'https-api',
       upstreamOrigin: 'https://api.cloudflare.com',
       allowedPaths: '/client/v4/zones/*',
@@ -79,11 +90,11 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerPrefix: 'Bearer ',
       readOnly: true,
       requireApproval: true,
-      note: `Quarantined ${finding.kind} (line ${finding.line}) into a read-only Cloudflare gate.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into a read-only Cloudflare proxy.`,
     };
   }
   return {
-    label: `Scoped ${finding.variableName || finding.kind} Gate`,
+    label: `Scoped ${finding.variableName || finding.kind} proxy`,
     upstreamKind: 'builtin-echo',
     upstreamOrigin: 'https://api.github.com',
     allowedPaths: '/v1/*',
@@ -91,15 +102,15 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
     headerPrefix: 'Bearer ',
     readOnly: true,
     requireApproval: true,
-    note: `Quarantined ${finding.kind} (line ${finding.line}) — review upstream HTTPS target and mint.`,
+    note: `Pre-filled from ${finding.kind} (line ${finding.line}). Select the target HTTPS origin and create the proxy.`,
   };
 }
 
-function buildSyntheticHauntedEnv(): string {
+function buildSampleEnv(): string {
   const sStripe = ['sk', 'live', '99887766554433221100aabbccdd'].join('_');
   const sGh = ['ghp', 'K9mN2pQ5rS8tU1vW4xY7zA0bC3dE6fG9h'].join('_');
   const sOpenAi = ['sk', 'proj', '7x9K2mPqR4sT6uV8wX0yZ1aB2cD3eF4g'].join('-');
-  const sDb = ['postgresql://crypt_admin:', 'H4untedV4ultP4ss99', '@db.internal:5432/prod'].join('');
+  const sDb = ['postgresql://dev_admin:', 'Ex4mplePgP4ss99', '@db.internal:5432/app'].join('');
   return [
     '# Example .env exposed to a coding agent',
     `STRIPE_SECRET_KEY=${sStripe}`,
@@ -114,7 +125,7 @@ function buildSyntheticHauntedEnv(): string {
 type ArtifactTab = 'sanitized' | 'grants' | 'mcp' | 'crew' | 'steering';
 
 export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.ReactElement {
-  const [rawText, setRawText] = useState<string>(() => buildSyntheticHauntedEnv());
+  const [rawText, setRawText] = useState<string>(() => buildSampleEnv());
   const [machineName, setMachineName] = useState('kiro-crew-workstation');
   const [vaultName, setVaultName] = useState('Agents');
   const [readOnly, setReadOnly] = useState(true);
@@ -282,6 +293,36 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadSanitizedEnv = () => {
+    const blob = new Blob([sanitized.sanitized], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '.env.passhold';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const severityCounts = report.findings.reduce<Record<string, number>>((acc, f) => {
+    acc[f.severity] = (acc[f.severity] ?? 0) + 1;
+    return acc;
+  }, {});
+  const severitySummary = (['critical', 'high', 'medium', 'low'] as const)
+    .filter((sev) => (severityCounts[sev] ?? 0) > 0)
+    .map((sev) => `${severityCounts[sev]} ${sev}`)
+    .join(' · ');
+
+  const artifactFilename =
+    artifactTab === 'sanitized'
+      ? `.env.passhold (${sanitized.replacedCount} replaced)`
+      : artifactTab === 'grants'
+        ? 'passhold-grants.sh'
+        : artifactTab === 'mcp'
+          ? '.kiro/settings/mcp.json'
+          : artifactTab === 'crew'
+            ? 'agents/cryptgate-ops.json'
+            : '.kiro/steering/zero-secret.md';
+
   return (
     <div>
       {/* Public GitHub repository scanner */}
@@ -295,7 +336,10 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
         }}
       >
         <div className="section-bar" style={{ marginBottom: 8 }}>
-          <span className="eyebrow">Public GitHub repository scanner (runs in browser via api.github.com)</span>
+          <span className="eyebrow provider-inline">
+            <GitHubIcon size={13.5} />
+            <span>Public GitHub repository scanner (runs in browser via api.github.com)</span>
+          </span>
           {repoReport && (
             <span className={`stamp ${repoReport.grade === 'A' || repoReport.grade === 'B' ? 'ALLOWED' : 'BLOCKED'}`}>
               Grade {repoReport.grade} · {repoReport.score}/100 · {repoReport.filesChecked.length} files
@@ -316,13 +360,14 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
             disabled={auditingRepo}
             onClick={() => void handleAuditGithubRepo()}
           >
+            <GitHubIcon size={13.5} />
             {auditingRepo ? 'Scanning...' : 'Scan repo'}
           </button>
         </div>
 
         {repoError && (
           <div className="verdict-strip possessed" style={{ marginTop: 10, marginBottom: 0 }}>
-            <span>AUDIT ERROR</span>
+            <span>Scan error</span>
             <span style={{ fontWeight: 400 }}>{repoError}</span>
           </div>
         )}
@@ -333,6 +378,8 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
               display: 'grid',
               gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
               border: '1px solid var(--rule)',
+              borderRadius: 6,
+              overflow: 'hidden',
               background: 'var(--surface)',
               marginTop: 10,
             }}
@@ -350,9 +397,9 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
                           : 'var(--ochre)',
                   }}
                 >
-                  {h.status.toUpperCase()} · {h.label}
+                  {h.status} · {h.label}
                 </span>
-                <span className="spec-v" style={{ whiteSpace: 'normal', fontSize: 11 }}>
+                <span className="spec-v" style={{ whiteSpace: 'normal', fontSize: 11.5 }}>
                   {h.detail}
                 </span>
               </div>
@@ -380,9 +427,9 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
       >
         <div className="section-bar">
           <span className="eyebrow">
-            Client-Side Secret Scanner · Offline{loadedFileName ? ` · ${loadedFileName}` : ''}
+            Offline secret scanner{loadedFileName ? ` · ${loadedFileName}` : ''}
           </span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 6 }}>
             <input
               ref={fileInputRef}
               type="file"
@@ -404,7 +451,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
               type="button"
               className="act act-quiet"
               onClick={() => {
-                setRawText(buildSyntheticHauntedEnv());
+                setRawText(buildSampleEnv());
                 setLoadedFileName(null);
               }}
             >
@@ -437,84 +484,77 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
         />
 
         <div className={`verdict-strip ${report.verdict === 'CLEAN' ? 'clean' : 'possessed'}`}>
-          <div style={{ width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>
-                {report.verdict === 'CLEAN'
-                  ? 'CLEAN · 0 EXPOSED SECRETS'
-                  : `EXPOSED · ${report.findings.length} CREDENTIAL(S) DETECTED`}
-              </span>
-              <span>RISK {report.riskScore}/100</span>
-            </div>
-            <div className="risk-gauge" aria-label={`Risk score ${report.riskScore} of 100`}>
-              {Array.from({ length: 20 }, (_, i) => {
-                const threshold = (i + 1) * 5;
-                const lit = report.riskScore >= threshold;
-                const cls = !lit
-                  ? ''
-                  : threshold <= 35
-                    ? 'lit-low'
-                    : threshold <= 70
-                      ? 'lit-mid'
-                      : 'lit-high';
-                return <span key={i} className={`risk-seg ${cls}`} />;
-              })}
-            </div>
-          </div>
+          <span>
+            {report.verdict === 'CLEAN'
+              ? 'No exposed secrets found'
+              : `${report.findings.length} secret${report.findings.length === 1 ? '' : 's'} found`}
+          </span>
+          <span style={{ fontWeight: 500, fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+            {report.verdict === 'CLEAN' ? 'clean' : severitySummary}
+          </span>
         </div>
 
-        {report.findings.map((finding) => (
-          <div key={finding.id} className="finding-row">
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 3 }}>
-              <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                L{finding.line} · {finding.kind}
-              </strong>
-              <span className="eyebrow" style={{ color: 'var(--vermilion)' }}>
-                {finding.severity} · H={finding.entropy}
-              </span>
-            </div>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, marginBottom: 3 }}>
-              {finding.variableName ? `${finding.variableName}=` : ''}
-              <span className="censor-bar">{finding.maskedValue}</span>
-              {' → '}
-              <span style={{ color: 'var(--forest)' }}>{finding.suggestedRef}</span>
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 8,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ fontSize: 12, color: 'var(--ink-2)', flex: 1 }}>
-                {finding.remediation}
+        {report.findings.map((finding) => {
+          const provider = detectFindingProvider(finding);
+          return (
+            <div key={finding.id} className="finding-row">
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+                <strong className="provider-inline" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                  {provider && <ProviderIcon provider={provider} size={13} />}
+                  <span>
+                    L{finding.line} · {finding.kind}
+                  </span>
+                </strong>
+                <span className="eyebrow" style={{ color: 'var(--vermilion)' }}>
+                  {finding.severity} · H={finding.entropy}
+                </span>
               </div>
-              {onSealInLiveGate && (
-                <button
-                  type="button"
-                  className="act"
-                  style={{ height: 26, fontSize: 12, flexShrink: 0 }}
-                  onClick={() => onSealInLiveGate(findingToLiveGateSeed(finding))}
-                >
-                  Open in proxy
-                </button>
-              )}
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, marginBottom: 4 }}>
+                {finding.variableName ? `${finding.variableName}=` : ''}
+                <span className="censor-bar">{finding.maskedValue}</span>
+                {' -> '}
+                <span style={{ color: 'var(--forest)' }}>{finding.suggestedRef}</span>
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--ink-2)', flex: 1 }}>
+                  {finding.remediation}
+                </div>
+                {onSealInLiveGate && (
+                  <button
+                    type="button"
+                    className="act"
+                    style={{ height: 26, fontSize: 12, flexShrink: 0 }}
+                    onClick={() => onSealInLiveGate(findingToLiveGateSeed(finding))}
+                  >
+                    Open in proxy
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </section>
 
       <section className="pane">
         <div className="section-bar">
           <span className="eyebrow">Generated configs</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="act act-quiet" onClick={handleDownloadSanitizedEnv}>
+              Download .env
+            </button>
             <button type="button" className="act act-quiet" onClick={handleDownloadBundle}>
               Download setup .sh
             </button>
             <button type="button" className="act act-solid" onClick={handleCopy}>
-              {copied ? 'Copied' : 'Copy output'}
+              {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
         </div>
@@ -522,7 +562,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
           <div>
             <label className="field-label" htmlFor="machine-input">
-              Machine Identity
+              Machine identity
             </label>
             <input
               id="machine-input"
@@ -533,7 +573,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
           </div>
           <div>
             <label className="field-label" htmlFor="vault-input">
-              Agent Vault
+              Agent vault
             </label>
             <input
               id="vault-input"
@@ -549,8 +589,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
             display: 'inline-flex',
             alignItems: 'center',
             gap: 8,
-            fontFamily: 'var(--font-mono)',
-            fontSize: 11.5,
+            fontSize: 12.5,
             color: 'var(--ink-2)',
             marginBottom: 14,
             cursor: 'pointer',
@@ -604,11 +643,7 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
 
         <div className="code-box">
           <div className="code-box-head">
-            <span>
-              {artifactTab === 'sanitized'
-                ? `.env.passhold (${sanitized.replacedCount} secret(s) replaced)`
-                : 'Generated Artifact'}
-            </span>
+            <span>{artifactFilename}</span>
             <span>{report.findings.length} rule(s)</span>
           </div>
           <pre className="wire-pre" style={{ maxHeight: 420 }}>

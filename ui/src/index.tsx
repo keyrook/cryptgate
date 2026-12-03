@@ -104,6 +104,27 @@ export function CryptGateCrewPanel(): React.ReactElement {
     }
   };
 
+  const togglePauseCrewGate = async () => {
+    if (!liveGate || !operatorToken || liveGate.revoked) return;
+    const res = await fetch(`${cleanBase}/api/gates/${liveGate.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CryptGate-Operator-Token': operatorToken,
+      },
+      body: JSON.stringify({ paused: !liveGate.paused }),
+    });
+    if (res.ok) {
+      const next = (await res.json()) as PublicLiveGateSnapshot;
+      setLiveGate(next);
+      setLiveStatus(
+        next.paused
+          ? `Paused ${next.id} (HTTP 423 GATE_PAUSED).`
+          : `Resumed ${next.id} (active).`,
+      );
+    }
+  };
+
   const revokeCrewGate = async () => {
     if (!liveGate || !operatorToken) return;
     const res = await fetch(`${cleanBase}/api/gates/${liveGate.id}/revoke`, {
@@ -290,8 +311,9 @@ export function CryptGateCrewPanel(): React.ReactElement {
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                   }}
                 >
-                  {liveGate.id} · {liveGate.revoked ? 'revoked' : 'active'} ({liveGate.callsUsed}/
-                  {liveGate.maxCalls})
+                  {liveGate.id} ·{' '}
+                  {liveGate.revoked ? 'revoked' : liveGate.paused ? 'paused' : 'active'} (
+                  {liveGate.callsUsed}/{liveGate.maxCalls})
                 </strong>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -308,6 +330,23 @@ export function CryptGateCrewPanel(): React.ReactElement {
                   >
                     Refresh
                   </button>
+                  {!liveGate.revoked && (
+                    <button
+                      type="button"
+                      onClick={() => void togglePauseCrewGate()}
+                      style={{
+                        background: '#ffffff',
+                        color: '#1f2328',
+                        border: '1px solid #d0d7de',
+                        borderRadius: 6,
+                        padding: '4px 8px',
+                        fontSize: 11.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {liveGate.paused ? 'Resume' : 'Pause'}
+                    </button>
+                  )}
                   {!liveGate.revoked && (
                     <button
                       type="button"

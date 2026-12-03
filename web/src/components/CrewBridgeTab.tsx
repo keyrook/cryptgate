@@ -6,13 +6,13 @@ const MANIFEST_FILES: Record<string, string> = {
     {
       name: 'cryptgate',
       version: '1.0.0',
-      displayName: 'CryptGate — Zero-Secret Guard',
+      displayName: 'CryptGate - Scoped API Proxy',
       agents: ['agents/secret-exorcist.json', 'agents/gatekeeper-ops.json'],
       skills: ['skills/zero-secret-ritual'],
       crons: ['crons/nightly-secret-audit.json'],
       ui: {
         entry: 'ui/dist/index.mjs',
-        pages: [{ route: '/apps/cryptgate', label: 'CryptGate Guard', icon: 'ShieldAlert' }],
+        pages: [{ route: '/apps/cryptgate', label: 'CryptGate', icon: 'ShieldAlert' }],
       },
       permissions: {
         api: ['/api/status', '/api/crons', '/api/notifications'],
@@ -25,10 +25,10 @@ const MANIFEST_FILES: Record<string, string> = {
     null,
     2,
   ),
-  'agents/gatekeeper-ops.json': JSON.stringify(
+  '.kiro/agents/gatekeeper-ops.json': JSON.stringify(
     {
       name: 'gatekeeper-ops',
-      description: 'Autonomous Kiro Crew operations agent executing API & 2FA calls via Passhold MCP.',
+      description: 'Kiro CLI / Crew operations agent executing scoped API and 2FA calls via Passhold MCP.',
       mcpServers: {
         passhold: {
           command: 'npx',
@@ -50,7 +50,7 @@ const MANIFEST_FILES: Record<string, string> = {
   '.kiro/hooks/secret-exorcist-on-save.json': JSON.stringify(
     {
       version: '1',
-      name: 'Secret Exorcist on Save',
+      name: 'Secret Scan on Save',
       enabled: true,
       when: { type: 'fileEdited', patterns: ['**/*.ts', '**/*.tsx', '**/*.json', '**/.env*'] },
       then: { type: 'runCommand', command: 'npm run scan:self' },
@@ -61,7 +61,7 @@ const MANIFEST_FILES: Record<string, string> = {
   '.kiro/hooks/invariant-test-gate.json': JSON.stringify(
     {
       version: '1',
-      name: 'Security Invariant Test Gate',
+      name: 'Security Test Gate',
       enabled: true,
       when: { type: 'fileEdited', patterns: ['packages/engine/src/**/*.ts'] },
       then: { type: 'runCommand', command: 'npm test' },
@@ -73,15 +73,29 @@ const MANIFEST_FILES: Record<string, string> = {
 
 const MANIFEST_LABELS: Record<string, string> = {
   'app.json': 'app.json',
-  'agents/gatekeeper-ops.json': 'gatekeeper-ops.json',
+  '.kiro/agents/gatekeeper-ops.json': 'gatekeeper-ops.json',
   '.kiro/hooks/secret-exorcist-on-save.json': 'hook: secret-scan',
   '.kiro/hooks/invariant-test-gate.json': 'hook: test-gate',
 };
+
+const LOCAL_COMMANDS = `# Create a temporary proxy from shell and approve in terminal
+npx cryptgate create --preset openai --secret-env OPENAI_API_KEY
+cryptgate watch <gateId> --token <operatorToken>
+
+# Validate Kiro CLI agent config & start local loopback proxy
+kiro-cli agent validate .kiro/agents/gatekeeper-ops.json
+npm run demo:live
+
+# Local Passhold MCP runtime
+npm install -g @keyrook/passhold-cli
+passhold mcp --http --port 8765 --expires 8h`;
 
 export function CrewBridgeTab(): React.ReactElement {
   const [selectedFile, setSelectedFile] = useState<string>('app.json');
   const [bridgeUrl, setBridgeUrl] = useState('http://127.0.0.1:8787/mcp');
   const [bridgeToken, setBridgeToken] = useState('');
+  const [copiedManifest, setCopiedManifest] = useState(false);
+  const [copiedCli, setCopiedCli] = useState(false);
   const [probeStatus, setProbeStatus] = useState<{
     state: 'idle' | 'ok' | 'blocked' | 'unreachable';
     message: string;
@@ -165,35 +179,27 @@ export function CrewBridgeTab(): React.ReactElement {
     }
   };
 
+  const handleCopyText = async (text: string, which: 'manifest' | 'cli') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (which === 'manifest') {
+        setCopiedManifest(true);
+        window.setTimeout(() => setCopiedManifest(false), 1500);
+      } else {
+        setCopiedCli(true);
+        window.setTimeout(() => setCopiedCli(false), 1500);
+      }
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
   return (
     <div>
-      <div className="arch-strip">
-        <div className="arch-cell">
-          <span className="spec-k">Kiro Crew app</span>
-          <h4>app.json + agents</h4>
-          <p>Packages agents, skills, nightly audit cron, and embeddable UI.</p>
-        </div>
-        <div className="arch-cell">
-          <span className="spec-k">Local runtime</span>
-          <h4>Passhold MCP</h4>
-          <p>Runs locally over loopback (127.0.0.1) with @keyrook/passhold-cli.</p>
-        </div>
-        <div className="arch-cell">
-          <span className="spec-k">Security kernel</span>
-          <h4>@cryptgate/engine</h4>
-          <p>Host/path allowlist, 7-encoding scrubbing, and ECDSA P-256 signing.</p>
-        </div>
-        <div className="arch-cell">
-          <span className="spec-k">Upstreams</span>
-          <h4>HTTPS APIs</h4>
-          <p>Injects secrets only at dispatch time for Stripe, GitHub, OpenAI, etc.</p>
-        </div>
-      </div>
-
-      <div className="two-pane" style={{ borderRadius: '0 0 8px 8px' }}>
+      <div className="two-pane">
         <section className="pane">
           <div className="section-bar">
-            <span className="eyebrow">Workspace manifest files</span>
+            <span className="eyebrow">Kiro app &amp; workspace manifests</span>
           </div>
 
           <div className="subnav">
@@ -212,9 +218,16 @@ export function CrewBridgeTab(): React.ReactElement {
           <div className="code-box">
             <div className="code-box-head">
               <span>{selectedFile}</span>
-              <span>Schema Verified</span>
+              <button
+                type="button"
+                className="act act-quiet"
+                style={{ height: 24, fontSize: 11.5 }}
+                onClick={() => void handleCopyText(MANIFEST_FILES[selectedFile] ?? '', 'manifest')}
+              >
+                {copiedManifest ? 'Copied' : 'Copy'}
+              </button>
             </div>
-            <pre className="wire-pre" style={{ maxHeight: 390 }}>
+            <pre className="wire-pre" style={{ maxHeight: 430 }}>
               {MANIFEST_FILES[selectedFile]}
             </pre>
           </div>
@@ -223,19 +236,18 @@ export function CrewBridgeTab(): React.ReactElement {
         {/* Right: Loopback Bridge */}
         <section className="pane">
           <div className="section-bar">
-            <span className="eyebrow">Live Loopback Bridge · 127.0.0.1 Only</span>
+            <span className="eyebrow">Local loopback bridge (127.0.0.1)</span>
           </div>
 
           <p className="case-lead" style={{ marginBottom: 12 }}>
             Connect to <code>npm run demo:live</code> (port 8787) or a local{' '}
-            <code>passhold mcp --http</code> bridge. Under <strong>INV-01</strong>, non-loopback
-            hosts are refused before dispatch.
+            <code>passhold mcp --http</code> bridge. Non-loopback hosts are refused before dispatch.
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
             <div>
               <label className="field-label" htmlFor="bridge-url">
-                Loopback Endpoint (try https://evil.example/mcp to verify INV-01)
+                Loopback endpoint (try https://evil.example/mcp to verify block)
               </label>
               <input
                 id="bridge-url"
@@ -246,7 +258,7 @@ export function CrewBridgeTab(): React.ReactElement {
             </div>
             <div>
               <label className="field-label" htmlFor="bridge-token">
-                Session Bearer Token (optional, never stored)
+                Session bearer token (optional, never stored)
               </label>
               <input
                 id="bridge-token"
@@ -257,23 +269,23 @@ export function CrewBridgeTab(): React.ReactElement {
                 placeholder="Printed by passhold mcp --http"
               />
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="act act-solid" onClick={handleProbe}>
-                Probe MCP Bridge
+                Test MCP bridge
               </button>
               <button
                 type="button"
                 className="act"
                 onClick={() => void fireLiveProxyTest('http://127.0.0.1:8788/v1/echo')}
               >
-                Fire Echo Scrub
+                Test echo redaction
               </button>
               <button
                 type="button"
                 className="act"
                 onClick={() => void fireLiveProxyTest('http://127.0.0.1:8788/v1/redirect-trap')}
               >
-                Fire 302 Trap
+                Test 302 redirect
               </button>
             </div>
           </div>
@@ -286,16 +298,16 @@ export function CrewBridgeTab(): React.ReactElement {
                   ? 'possessed'
                   : ''
             }`}
-            style={{ marginTop: 0 }}
+            style={{ marginTop: 0, justifyContent: 'flex-start', alignItems: 'baseline', gap: 12 }}
           >
-            <span>{probeStatus.state.toUpperCase()}</span>
-            <span style={{ fontWeight: 400, textAlign: 'right' }}>{probeStatus.message}</span>
+            <span style={{ flexShrink: 0 }}>{probeStatus.state}</span>
+            <span style={{ fontWeight: 400, textAlign: 'left' }}>{probeStatus.message}</span>
           </div>
 
           {proxyOutput && (
             <div className="code-box" style={{ marginBottom: 14 }}>
               <div className="code-box-head">
-                <span>Loopback Response</span>
+                <span>Loopback response</span>
                 <span>127.0.0.1</span>
               </div>
               <pre className="wire-pre" style={{ maxHeight: 190 }}>
@@ -306,16 +318,17 @@ export function CrewBridgeTab(): React.ReactElement {
 
           <div className="code-box">
             <div className="code-box-head">
-              <span>Local Commands</span>
-              <span>CLI</span>
+              <span>Local commands</span>
+              <button
+                type="button"
+                className="act act-quiet"
+                style={{ height: 24, fontSize: 11.5 }}
+                onClick={() => void handleCopyText(LOCAL_COMMANDS, 'cli')}
+              >
+                {copiedCli ? 'Copied' : 'Copy'}
+              </button>
             </div>
-            <pre className="wire-pre">{`# Built-in real TCP loopback proxy + hostile test upstream
-npm run demo:live
-
-# Real Passhold Agents MCP runtime
-npm install -g @keyrook/passhold-cli
-npm run wire:kiro -- --apply
-passhold mcp --http --port 8765 --expires 8h`}</pre>
+            <pre className="wire-pre">{LOCAL_COMMANDS}</pre>
           </div>
         </section>
       </div>

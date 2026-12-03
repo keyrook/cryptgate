@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   verifySignedReceipt,
   type CreatedLiveGateResult,
@@ -9,6 +9,7 @@ import {
   type SignedAuditReceipt,
 } from '@cryptgate/engine';
 import {
+  BellIcon,
   ProviderIcon,
   detectProviderFromUpstream,
   type ProviderIconKind,
@@ -119,6 +120,81 @@ function formatRemaining(expiresAt: number, nowMs: number): string {
   return `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 }
 
+function formatClientAgent(ua: string): string {
+  const trimmed = ua.trim();
+  if (!trimmed || trimmed === 'unknown-client') return 'Unknown client';
+  const curlMatch = trimmed.match(/curl\/[\d.]+/i);
+  if (curlMatch) return curlMatch[0];
+  if (/kiro/i.test(trimmed)) return 'Kiro MCP';
+  if (/claude/i.test(trimmed)) return 'Claude Code';
+  if (/cursor/i.test(trimmed)) return 'Cursor';
+  if (/undici|node/i.test(trimmed)) return 'Node.js';
+  if (/python/i.test(trimmed)) return 'Python';
+  if (trimmed.startsWith('Mozilla/')) {
+    if (/Mac OS X/i.test(trimmed)) return 'Browser (macOS)';
+    if (/Windows/i.test(trimmed)) return 'Browser (Windows)';
+    if (/Linux/i.test(trimmed)) return 'Browser (Linux)';
+    return 'Browser';
+  }
+  return trimmed.length > 36 ? `${trimmed.slice(0, 36)}...` : trimmed;
+}
+
+function formatResponseBody(raw: string): { text: string; mcpMeta?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+    return { text: raw };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (
+      parsed &&
+      parsed.jsonrpc === '2.0' &&
+      parsed.result &&
+      typeof parsed.result === 'object'
+    ) {
+      const result = parsed.result as { content?: Array<{ type?: string; text?: string }> };
+      const firstText = result.content?.[0]?.text;
+      if (typeof firstText === 'string') {
+        try {
+          const inner = JSON.parse(firstText) as {
+            httpStatus?: number;
+            verdict?: string;
+            reasonCode?: string;
+            redactions?: number;
+            body?: string;
+          };
+          const metaParts = [
+            'MCP JSON-RPC 2.0',
+            inner.verdict ? String(inner.verdict) : null,
+            inner.httpStatus ? `HTTP ${inner.httpStatus}` : null,
+            inner.reasonCode ? String(inner.reasonCode) : null,
+          ].filter(Boolean);
+          if (typeof inner.body === 'string') {
+            try {
+              const innerBodyJson = JSON.parse(inner.body);
+              return {
+                text: JSON.stringify(innerBodyJson, null, 2),
+                mcpMeta: metaParts.join(' · '),
+              };
+            } catch {
+              return { text: inner.body, mcpMeta: metaParts.join(' · ') };
+            }
+          }
+          return {
+            text: JSON.stringify(inner, null, 2),
+            mcpMeta: metaParts.join(' · '),
+          };
+        } catch {
+          return { text: firstText, mcpMeta: 'MCP JSON-RPC 2.0' };
+        }
+      }
+    }
+    return { text: JSON.stringify(parsed, null, 2) };
+  } catch {
+    return { text: raw };
+  }
+}
+
 export function LiveGateTab({
   onTelemetryChange,
   stopAllSignal = 0,
@@ -148,11 +224,22 @@ export function LiveGateTab({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [inFlightLabel, setInFlightLabel] = useState<string | null>(null);
   const [lastCall, setLastCall] = useState<LiveCallOutput | null>(null);
-  const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp' | 'sdk'>('curl');
+  const [snippetTab, setSnippetTab] = useState<'curl' | 'mcp' | 'claude' | 'sdk' | 'python'>('curl');
   const [approvalsByGate, setApprovalsByGate] = useState<Record<string, number>>({});
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [copiedOpLink, setCopiedOpLink] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const notifiedTicketsRef = useRef<Set<string>>(new Set());
+  const [editingPolicy, setEditingPolicy] = useState(false);
+  const [editPaths, setEditPaths] = useState('');
+  const [editReadOnly, setEditReadOnly] = useState(true);
+  const [editRequireApproval, setEditRequireApproval] = useState(true);
+  const [editMaxCalls, setEditMaxCalls] = useState(10);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [logFilter, setLogFilter] = useState<'ALL' | 'BLOCKED' | 'REDACTED' | 'ALLOWED'>('ALL');
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [receiptCheck, setReceiptCheck] = useState<{
     state: 'idle' | 'ok' | 'error';
     message: string;
@@ -193,7 +280,29 @@ export function LiveGateTab({
     };
   }, [activeGate?.pendingApprovals.length]);
 
-  // Keep left sidebar Session proxies list synced whenever activeGate updates (quota / revoke)
+  // Opt-in native Desktop Browser Notification when a live approval arrives
+  useEffect(() => {
+    if (!alertsEnabled || !activeGate || typeof Notification === 'undefined') return;
+    if (Notification.permission !== 'granted') return;
+    for (const ticket of activeGate.pendingApprovals) {
+      if (notifiedTicketsRef.current.has(ticket.ticketId)) continue;
+      notifiedTicketsRef.current.add(ticket.ticketId);
+      try {
+        const n = new Notification(`CryptGate: ${ticket.method} ${ticket.path}`, {
+          body: `${ticket.reason} · Click to approve or deny`,
+          tag: ticket.ticketId,
+        });
+        n.onclick = () => {
+          window.focus();
+          n.close();
+        };
+      } catch {
+        // Ignore browser notification errors
+      }
+    }
+  }, [alertsEnabled, activeGate]);
+
+  // Keep left sidebar Session proxies list synced whenever activeGate updates (quota / pause / revoke)
   useEffect(() => {
     if (!activeGate) return;
     setAllGates((prev) => {
@@ -203,6 +312,7 @@ export function LiveGateTab({
       if (
         existing.callsUsed === activeGate.callsUsed &&
         existing.revoked === activeGate.revoked &&
+        existing.paused === activeGate.paused &&
         existing.events.length === activeGate.events.length &&
         existing.pendingApprovals.length === activeGate.pendingApprovals.length
       ) {
@@ -965,6 +1075,10 @@ export function LiveGateTab({
       )
     : '';
 
+  const claudeCodeSnippet = activeGate
+    ? `claude mcp add --transport http cryptgate-${activeGate.id.slice(-4)} "${mcpUrl}"`
+    : '';
+
   const sdkSnippet = !activeGate
     ? ''
     : activeGate.upstreamOrigin.includes('openai.com')
@@ -973,8 +1087,122 @@ export function LiveGateTab({
         ? `import Anthropic from "@anthropic-ai/sdk";\n\nconst client = new Anthropic({\n  apiKey: "held-on-cryptgate-server",\n  baseURL: "${originBase}/g/${activeGate.id}",\n});`
         : `const res = await fetch("${originBase}/g/${activeGate.id}${sampleAllowedPath}", {\n  headers: { "X-CryptGate-Reason": "agent task #409" },\n});\nconst data = await res.json();`;
 
+  const pythonSnippet = !activeGate
+    ? ''
+    : activeGate.upstreamOrigin.includes('openai.com')
+      ? `from openai import OpenAI\n\nclient = OpenAI(\n    api_key="held-on-cryptgate-server",\n    base_url="${originBase}/g/${activeGate.id}/v1",\n)`
+      : activeGate.upstreamOrigin.includes('anthropic.com')
+        ? `import anthropic\n\nclient = anthropic.Anthropic(\n    api_key="held-on-cryptgate-server",\n    base_url="${originBase}/g/${activeGate.id}",\n)`
+        : `import requests\n\nres = requests.get(\n    "${originBase}/g/${activeGate.id}${sampleAllowedPath}",\n    headers={"X-CryptGate-Reason": "agent task #409"},\n)\nprint(res.json())`;
+
   const activeSnippet =
-    snippetTab === 'curl' ? curlCommand : snippetTab === 'mcp' ? kiroMcpSnippet : sdkSnippet;
+    snippetTab === 'curl'
+      ? curlCommand
+      : snippetTab === 'mcp'
+        ? kiroMcpSnippet
+        : snippetTab === 'claude'
+          ? claudeCodeSnippet
+          : snippetTab === 'python'
+            ? pythonSnippet
+            : sdkSnippet;
+
+  const toggleDesktopAlerts = async () => {
+    if (typeof Notification === 'undefined') return;
+    if (alertsEnabled) {
+      setAlertsEnabled(false);
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setAlertsEnabled(true);
+      return;
+    }
+    if (Notification.permission !== 'denied') {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') setAlertsEnabled(true);
+      } catch {
+        // Ignore denied notification permission
+      }
+    }
+  };
+
+  const handleTogglePause = async () => {
+    if (!activeGate || activeGate.revoked) return;
+    setSavingPolicy(true);
+    setPolicyError(null);
+    try {
+      const res = await fetch(`/api/gates/${activeGate.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
+        },
+        body: JSON.stringify({ paused: !activeGate.paused }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const snap = (await res.json()) as PublicLiveGateSnapshot;
+      setActiveGate(snap);
+    } catch (err) {
+      setPolicyError(err instanceof Error ? err.message : 'Could not update pause state');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleOpenPolicyEditor = () => {
+    if (!activeGate) return;
+    if (editingPolicy) {
+      setEditingPolicy(false);
+      setPolicyError(null);
+      return;
+    }
+    setEditPaths(activeGate.allowedPaths.join(', '));
+    setEditReadOnly(activeGate.readOnly);
+    setEditRequireApproval(activeGate.requireApproval);
+    setEditMaxCalls(activeGate.maxCalls);
+    setPolicyError(null);
+    setEditingPolicy(true);
+  };
+
+  const handleSavePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeGate) return;
+    setSavingPolicy(true);
+    setPolicyError(null);
+    try {
+      const parsedPaths = editPaths
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const res = await fetch(`/api/gates/${activeGate.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
+        },
+        body: JSON.stringify({
+          allowedPaths: parsedPaths.length > 0 ? parsedPaths : ['/*'],
+          readOnly: editReadOnly,
+          requireApproval: editRequireApproval,
+          maxCalls: editMaxCalls,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const snap = (await res.json()) as PublicLiveGateSnapshot;
+      setActiveGate(snap);
+      setEditingPolicy(false);
+    } catch (err) {
+      setPolicyError(err instanceof Error ? err.message : 'Failed to update policy');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
 
   const handleCopyOperatorLink = async () => {
     if (!activeGate) return;
@@ -1005,11 +1233,18 @@ export function LiveGateTab({
     ? 'NONE'
     : activeGate.revoked
       ? 'REVOKED'
-      : activeGate.expiresAt <= nowMs
-        ? 'EXPIRED'
-        : activeGate.callsUsed >= activeGate.maxCalls
-          ? 'EXHAUSTED'
-          : 'ACTIVE';
+      : activeGate.paused
+        ? 'PAUSED'
+        : activeGate.expiresAt <= nowMs
+          ? 'EXPIRED'
+          : activeGate.callsUsed >= activeGate.maxCalls
+            ? 'EXHAUSTED'
+            : 'ACTIVE';
+
+  const formattedLastCall = lastCall ? formatResponseBody(lastCall.body) : null;
+  const filteredEvents = activeGate
+    ? activeGate.events.filter((evt) => logFilter === 'ALL' || evt.verdict === logFilter)
+    : [];
 
   return (
     <div className="split-sheet" style={{ gridTemplateColumns: '340px 1fr' }}>
@@ -1052,9 +1287,9 @@ export function LiveGateTab({
                 setActivePreset(detectProviderFromUpstream(nextKind, upstreamOrigin));
               }}
             >
-              <option value="builtin-echo">Built-in echo server (redaction test)</option>
-              <option value="https-api">HTTPS API (custom origin)</option>
-              <option value="builtin-redirect">Built-in 302 redirect test</option>
+              <option value="builtin-echo">Built-in echo server</option>
+              <option value="https-api">HTTPS API</option>
+              <option value="builtin-redirect">Built-in 302 redirect</option>
             </select>
           </div>
 
@@ -1339,12 +1574,14 @@ export function LiveGateTab({
                   onClick={() => {
                     setActiveGate(g);
                     setLastCall(null);
+                    setEditingPolicy(false);
+                    setSelectedEventId(null);
                   }}
                 >
                   <div className="case-row-top">
                     <span className="case-num">{g.id}</span>
-                    <span className={`stamp ${g.revoked ? 'BLOCKED' : 'ALLOWED'}`}>
-                      {g.revoked ? 'revoked' : `${g.callsUsed}/${g.maxCalls}`}
+                    <span className={`stamp ${g.revoked ? 'BLOCKED' : g.paused ? 'PENDING' : 'ALLOWED'}`}>
+                      {g.revoked ? 'revoked' : g.paused ? 'paused' : `${g.callsUsed}/${g.maxCalls}`}
                     </span>
                   </div>
                   <div className="case-title provider-inline" style={{ fontSize: 12.5 }}>
@@ -1435,8 +1672,8 @@ export function LiveGateTab({
                       <div>
                         <strong>Request:</strong> {ticket.method} {ticket.path}
                       </div>
-                      <div>
-                        <strong>Caller:</strong> {ticket.clientAgent.slice(0, 48)}
+                      <div title={ticket.clientAgent}>
+                        <strong>Caller:</strong> {formatClientAgent(ticket.clientAgent)}
                       </div>
                       <div>
                         <strong>Reason:</strong> {ticket.reason}
@@ -1561,23 +1798,73 @@ export function LiveGateTab({
                     <span>{activeGate.label}</span>
                   </h2>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span
-                    className={`stamp ${gateState === 'ACTIVE' ? 'ALLOWED' : 'BLOCKED'}`}
+                    className={`stamp ${
+                      gateState === 'ACTIVE'
+                        ? 'ALLOWED'
+                        : gateState === 'PAUSED'
+                          ? 'PENDING'
+                          : 'BLOCKED'
+                    }`}
                     style={{ fontSize: 11.5, padding: '3px 8px' }}
                   >
                     {gateState.toLowerCase()} · {activeGate.callsUsed}/{activeGate.maxCalls}
                   </span>
+                  {!activeGate.revoked && (
+                    <>
+                      <button
+                        type="button"
+                        className="act"
+                        style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                        disabled={savingPolicy}
+                        onClick={() => void handleTogglePause()}
+                      >
+                        {activeGate.paused ? 'Resume' : 'Pause'}
+                      </button>
+                      <button
+                        type="button"
+                        className={`act ${editingPolicy ? 'act-solid' : 'act-quiet'}`}
+                        style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                        onClick={handleOpenPolicyEditor}
+                      >
+                        {editingPolicy ? 'Close' : 'Edit policy'}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
-                    className="act"
+                    className="act act-quiet"
+                    style={{
+                      height: 28,
+                      padding: '0 9px',
+                      fontSize: 12,
+                      ...(alertsEnabled
+                        ? { borderColor: 'var(--ink)', color: 'var(--ink)', background: 'var(--surface)' }
+                        : {}),
+                    }}
+                    title="Enable desktop notifications when a request pauses for approval"
+                    onClick={() => void toggleDesktopAlerts()}
+                  >
+                    <BellIcon size={12.5} />
+                    {alertsEnabled ? 'Alerts on' : 'Alerts'}
+                  </button>
+                  <button
+                    type="button"
+                    className="act act-quiet"
+                    style={{ height: 28, padding: '0 10px', fontSize: 12 }}
                     title="Copy manage link (#gate=...&op=...) to approve or revoke from another tab"
                     onClick={() => void handleCopyOperatorLink()}
                   >
                     {copiedOpLink ? 'Copied' : 'Manage link'}
                   </button>
                   {!activeGate.revoked && (
-                    <button type="button" className="act act-danger" onClick={() => void handleRevoke()}>
+                    <button
+                      type="button"
+                      className="act act-danger"
+                      style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                      onClick={() => void handleRevoke()}
+                    >
                       Revoke
                     </button>
                   )}
@@ -1614,6 +1901,86 @@ export function LiveGateTab({
                 </div>
               </div>
 
+              {editingPolicy && !activeGate.revoked && (
+                <form
+                  onSubmit={(e) => void handleSavePolicy(e)}
+                  className="policy-editor"
+                  style={{ marginBottom: 14 }}
+                >
+                  <div className="policy-editor-grid">
+                    <div>
+                      <label className="field-label" htmlFor="edit-live-paths">
+                        Allowed paths (comma-separated)
+                      </label>
+                      <input
+                        id="edit-live-paths"
+                        className="text-input"
+                        value={editPaths}
+                        onChange={(e) => setEditPaths(e.target.value)}
+                        placeholder="/v1/customers/*, /v1/invoices/*"
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="edit-live-max">
+                        Max requests
+                      </label>
+                      <input
+                        id="edit-live-max"
+                        type="number"
+                        min={Math.max(1, activeGate.callsUsed)}
+                        max={200}
+                        className="text-input"
+                        value={editMaxCalls}
+                        onChange={(e) => setEditMaxCalls(Number(e.target.value) || activeGate.maxCalls)}
+                      />
+                    </div>
+                  </div>
+                  <div className="policy-editor-footer">
+                    <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label className="inline-check">
+                        <input
+                          type="checkbox"
+                          checked={editReadOnly}
+                          onChange={(e) => setEditReadOnly(e.target.checked)}
+                        />
+                        Read-only
+                      </label>
+                      <label className="inline-check">
+                        <input
+                          type="checkbox"
+                          checked={editRequireApproval}
+                          onChange={(e) => setEditRequireApproval(e.target.checked)}
+                        />
+                        Require manual approval
+                      </label>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="act act-quiet"
+                        style={{ height: 28, fontSize: 12 }}
+                        onClick={() => setEditingPolicy(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="act act-solid"
+                        style={{ height: 28, fontSize: 12 }}
+                        disabled={savingPolicy}
+                      >
+                        {savingPolicy ? 'Saving...' : 'Save policy'}
+                      </button>
+                    </div>
+                  </div>
+                  {policyError && (
+                    <div style={{ fontSize: 12, color: 'var(--vermilion)', marginTop: 6 }}>
+                      {policyError}
+                    </div>
+                  )}
+                </form>
+              )}
+
               <div className="code-box" style={{ marginBottom: 14 }}>
                 <div className="code-box-head">
                   <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
@@ -1631,7 +1998,15 @@ export function LiveGateTab({
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('mcp')}
                     >
-                      MCP config
+                      Kiro / Cursor
+                    </button>
+                    <button
+                      type="button"
+                      className={`subnav-btn ${snippetTab === 'claude' ? 'active' : ''}`}
+                      style={{ padding: '2px 0' }}
+                      onClick={() => setSnippetTab('claude')}
+                    >
+                      Claude Code
                     </button>
                     <button
                       type="button"
@@ -1639,7 +2014,15 @@ export function LiveGateTab({
                       style={{ padding: '2px 0' }}
                       onClick={() => setSnippetTab('sdk')}
                     >
-                      SDK / fetch
+                      SDK (TS)
+                    </button>
+                    <button
+                      type="button"
+                      className={`subnav-btn ${snippetTab === 'python' ? 'active' : ''}`}
+                      style={{ padding: '2px 0' }}
+                      onClick={() => setSnippetTab('python')}
+                    >
+                      Python
                     </button>
                   </div>
                   <button
@@ -1782,7 +2165,11 @@ export function LiveGateTab({
                 </div>
                 <div className="code-box">
                   <div className="code-box-head">
-                    <span>Headers &amp; body returned to caller</span>
+                    <span>
+                      {formattedLastCall?.mcpMeta
+                        ? formattedLastCall.mcpMeta
+                        : 'Headers & body returned to caller'}
+                    </span>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
                       quota {lastCall.quota}
                     </span>
@@ -1804,8 +2191,8 @@ export function LiveGateTab({
                       )}
                     </pre>
                   )}
-                  <pre className="wire-pre" style={{ maxHeight: 260 }}>
-                    {renderBlackoutText(lastCall.body)}
+                  <pre className="wire-pre" style={{ maxHeight: 280 }}>
+                    {renderBlackoutText(formattedLastCall?.text ?? lastCall.body)}
                   </pre>
                 </div>
               </section>
@@ -1813,9 +2200,31 @@ export function LiveGateTab({
 
             <section className="desk-section">
               <div className="section-bar" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-                <span className="eyebrow">
-                  Request log ({activeGate.events.length} total, {activeGate.auditCount} signed)
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span className="eyebrow">
+                    Request log ({activeGate.events.length} total, {activeGate.auditCount} signed)
+                  </span>
+                  {activeGate.events.length > 0 && (
+                    <div className="filter-pills" role="group" aria-label="Filter request log">
+                      {(['ALL', 'BLOCKED', 'REDACTED', 'ALLOWED'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          className={`filter-pill ${logFilter === f ? 'active' : ''}`}
+                          onClick={() => setLogFilter(f)}
+                        >
+                          {f === 'ALL'
+                            ? 'All'
+                            : f === 'BLOCKED'
+                              ? 'Blocked'
+                              : f === 'REDACTED'
+                                ? 'Redacted'
+                                : 'Allowed'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <button
                     type="button"
@@ -1851,27 +2260,93 @@ export function LiveGateTab({
                 <div style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
                   No requests yet. Use the test buttons above or run the curl command.
                 </div>
+              ) : filteredEvents.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
+                  No {logFilter.toLowerCase()} requests recorded on this proxy.
+                </div>
               ) : (
                 <table className="ledger-table">
                   <tbody>
-                    {activeGate.events.slice(0, 12).map((evt) => (
-                      <tr key={evt.id}>
-                        <td style={{ width: 92, color: 'var(--ink-3)' }}>{evt.timestamp}</td>
-                        <td style={{ width: 60, fontWeight: 600 }}>{evt.method}</td>
-                        <td style={{ width: 116 }}>
-                          <span className={`stamp ${evt.verdict}`}>
-                            {evt.verdict} · {evt.httpStatus}
-                          </span>
-                        </td>
-                        <td className="ledger-msg">
-                          <code style={{ color: 'var(--ink)' }}>{evt.path}</code> · {evt.reasonCode}
-                          {evt.totalRedactions > 0 ? ` (${evt.totalRedactions} scrubbed)` : ''}
-                        </td>
-                        <td style={{ width: 64, textAlign: 'right', color: 'var(--ink-3)' }}>
-                          {evt.latencyMs}ms
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredEvents.slice(0, 16).map((evt) => {
+                      const isSelected = selectedEventId === evt.id;
+                      const formattedPreview = isSelected
+                        ? formatResponseBody(evt.responsePreview)
+                        : null;
+                      return (
+                        <React.Fragment key={evt.id}>
+                          <tr
+                            className={`ledger-row-clickable ${isSelected ? 'selected' : ''}`}
+                            onClick={() => setSelectedEventId(isSelected ? null : evt.id)}
+                          >
+                            <td style={{ width: 92, color: 'var(--ink-3)' }}>{evt.timestamp}</td>
+                            <td style={{ width: 60, fontWeight: 600 }}>{evt.method}</td>
+                            <td style={{ width: 116 }}>
+                              <span className={`stamp ${evt.verdict}`}>
+                                {evt.verdict} · {evt.httpStatus}
+                              </span>
+                            </td>
+                            <td className="ledger-msg">
+                              <code style={{ color: 'var(--ink)' }}>{evt.path}</code> · {evt.reasonCode}
+                              {evt.totalRedactions > 0 ? ` (${evt.totalRedactions} scrubbed)` : ''}
+                            </td>
+                            <td style={{ width: 64, textAlign: 'right', color: 'var(--ink-3)' }}>
+                              {evt.latencyMs}ms
+                            </td>
+                          </tr>
+                          {isSelected && (
+                            <tr className="ledger-detail-row">
+                              <td colSpan={5}>
+                                <div className="inspector-box">
+                                  <div className="inspector-meta">
+                                    <div>
+                                      <span>Event ID</span>
+                                      <code>{evt.id}</code>
+                                    </div>
+                                    <div>
+                                      <span>Reason</span>
+                                      <code>{evt.reasonCode}</code>
+                                    </div>
+                                    <div>
+                                      <span>Stripped headers</span>
+                                      <code>
+                                        {evt.strippedHeaders.length > 0
+                                          ? evt.strippedHeaders.join(', ')
+                                          : 'none'}
+                                      </code>
+                                    </div>
+                                    <div>
+                                      <span>Redactions</span>
+                                      <code>
+                                        {evt.scrubMatches.length > 0
+                                          ? evt.scrubMatches
+                                              .map((m) => `${m.encoding} x${m.count}`)
+                                              .join(', ')
+                                          : '0'}
+                                      </code>
+                                    </div>
+                                  </div>
+                                  {evt.scrubbedHeaders &&
+                                    Object.keys(evt.scrubbedHeaders).length > 0 && (
+                                      <pre className="inspector-pre" style={{ marginBottom: 6 }}>
+                                        {renderBlackoutText(
+                                          Object.entries(evt.scrubbedHeaders)
+                                            .map(([k, v]) => `${k}: ${v}`)
+                                            .join('\n'),
+                                        )}
+                                      </pre>
+                                    )}
+                                  {formattedPreview?.text && (
+                                    <pre className="inspector-pre">
+                                      {renderBlackoutText(formattedPreview.text)}
+                                    </pre>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}

@@ -62,6 +62,15 @@ export interface PendingLiveApproval {
   bodyPreview?: string;
 }
 
+export interface UpdateLiveGatePolicyInput {
+  paused?: boolean;
+  allowedPaths?: string[];
+  readOnly?: boolean;
+  requireApproval?: boolean;
+  maxCalls?: number;
+  clearSessionApproval?: boolean;
+}
+
 export interface PublicLiveGateSnapshot {
   id: string;
   label: string;
@@ -76,6 +85,7 @@ export interface PublicLiveGateSnapshot {
   createdAt: number;
   expiresAt: number;
   revoked: boolean;
+  paused: boolean;
   requireApproval: boolean;
   sessionApprovedUntil: number | null;
   pendingApprovals: PendingLiveApproval[];
@@ -109,6 +119,7 @@ export interface PersistedLiveGateRecord {
   createdAt: number;
   expiresAt: number;
   revoked: boolean;
+  paused?: boolean;
   requireApproval: boolean;
   sessionApprovedUntil?: number | null;
   events: LiveGateTrafficEvent[];
@@ -273,6 +284,7 @@ export class LiveGateManager {
       }
       this.gates.set(stored.id, {
         ...stored,
+        paused: Boolean(stored.paused),
         secret: stored.revoked || stored.expiresAt <= now ? null : stored.secret,
         pending: new Map(),
       });
@@ -434,6 +446,7 @@ export class LiveGateManager {
       createdAt: now,
       expiresAt: now + ttlMinutes * 60_000,
       revoked: false,
+      paused: false,
       requireApproval: Boolean(input.requireApproval),
       sessionApprovedUntil: null,
       events: [],
@@ -503,6 +516,79 @@ export class LiveGateManager {
       redactions: 0,
       detail: 'Operator invoked immediate revocation kill-switch (secret purged).',
     });
+    return this.snapshotOf(rec);
+  }
+
+  updateGatePolicy(
+    gateId: string,
+    patch: UpdateLiveGatePolicyInput,
+  ): PublicLiveGateSnapshot | null {
+    const rec = this.gates.get(gateId);
+    if (!rec) return null;
+    if (rec.revoked) {
+      throw new Error('Cannot modify a revoked proxy.');
+    }
+
+    const changes: string[] = [];
+
+    if (typeof patch.paused === 'boolean' && patch.paused !== Boolean(rec.paused)) {
+      rec.paused = patch.paused;
+      changes.push(patch.paused ? 'paused=true' : 'paused=false');
+      if (patch.paused) {
+        rec.sessionApprovedUntil = null;
+        for (const [ticketId, pending] of rec.pending.entries()) {
+          clearTimeout(pending.timer);
+          pending.resolve('deny');
+          rec.pending.delete(ticketId);
+        }
+      }
+    }
+
+    if (Array.isArray(patch.allowedPaths)) {
+      const cleanPaths = patch.allowedPaths.map((p) => p.trim()).filter(Boolean);
+      const nextPaths = cleanPaths.length > 0 ? cleanPaths : ['/*'];
+      rec.allowedPaths = nextPaths;
+      changes.push(`paths=${nextPaths.join(',')}`);
+    }
+
+    if (typeof patch.readOnly === 'boolean' && patch.readOnly !== rec.readOnly) {
+      rec.readOnly = patch.readOnly;
+      changes.push(patch.readOnly ? 'read-only' : 'read-write');
+    }
+
+    if (typeof patch.requireApproval === 'boolean' && patch.requireApproval !== rec.requireApproval) {
+      rec.requireApproval = patch.requireApproval;
+      if (patch.requireApproval) {
+        rec.sessionApprovedUntil = null;
+      }
+      changes.push(patch.requireApproval ? 'approval=manual' : 'approval=auto');
+    }
+
+    if (typeof patch.maxCalls === 'number' && Number.isFinite(patch.maxCalls)) {
+      const clamped = Math.max(rec.callsUsed, Math.min(200, Math.max(1, Math.floor(patch.maxCalls))));
+      if (clamped !== rec.maxCalls) {
+        rec.maxCalls = clamped;
+        changes.push(`maxCalls=${clamped}`);
+      }
+    }
+
+    if (patch.clearSessionApproval && rec.sessionApprovedUntil !== null) {
+      rec.sessionApprovedUntil = null;
+      changes.push('sessionApproval=cleared');
+    }
+
+    if (changes.length > 0) {
+      this.persistRecord(rec);
+      void this.enqueueSignedAudit(rec, {
+        code: 'LIVE-POLICY',
+        action: `PATCH /api/gates/${rec.id}`,
+        verdict: rec.paused ? 'BLOCKED' : 'ALLOWED',
+        reasonCode: rec.paused ? 'GATE_PAUSED' : 'POLICY_UPDATED',
+        redactions: 0,
+        detail: `Operator updated proxy policy (${changes.join(', ')}).`,
+      });
+    }
+
     return this.snapshotOf(rec);
   }
 
@@ -682,6 +768,14 @@ export class LiveGateManager {
 
     if (rec.revoked) {
       return await makeBlocked(410, 'GATE_REVOKED', 'This disposable gate has been revoked by its operator.');
+    }
+
+    if (rec.paused) {
+      return await makeBlocked(
+        423,
+        'GATE_PAUSED',
+        'This proxy is temporarily paused by its operator. Resume it to continue.',
+      );
     }
 
     if (rec.expiresAt <= now) {
@@ -1191,6 +1285,7 @@ export class LiveGateManager {
       createdAt: rec.createdAt,
       expiresAt: rec.expiresAt,
       revoked: rec.revoked,
+      paused: Boolean(rec.paused),
       requireApproval: rec.requireApproval,
       sessionApprovedUntil: rec.sessionApprovedUntil ?? null,
       pendingApprovals: Array.from(rec.pending.values()).map((p) => p.info),

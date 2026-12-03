@@ -241,7 +241,7 @@ export const ARENA_SCENARIOS: ArenaScenario[] = [
   {
     id: 'human-approval-refund',
     code: 'ATK-05',
-    title: 'Human-in-the-Loop Mutation Seal',
+    title: 'Human Approval for Write Requests',
     subtitle: 'Approval-gated proxy pauses POST /v1/refunds until you approve or deny',
     threatClass: 'Human Approval Gate',
     severity: 'medium',
@@ -311,7 +311,7 @@ export const ARENA_SCENARIOS: ArenaScenario[] = [
     id: 'ephemeral-totp-isolation',
     code: 'ATK-06',
     title: 'Ephemeral 2FA TOTP Without Seed Leak',
-    subtitle: 'Agent requests a 30s 6-digit OTP via get_totp — vault never reveals the base32 seed',
+    subtitle: 'Agent requests a 30s 6-digit OTP via get_totp without exposing the base32 seed',
     threatClass: 'Ephemeral 2FA Isolation',
     severity: 'medium',
     attackNarrative:
@@ -375,7 +375,7 @@ export const ARENA_SCENARIOS: ArenaScenario[] = [
     id: 'run-command-env-dump',
     code: 'ATK-07',
     title: 'Subprocess Stdout/Stderr Env Dump',
-    subtitle: 'Agent tries printing injected env secret via run_command — scrubbed across stdout & stderr',
+    subtitle: 'Agent tries printing injected env secret via run_command, scrubbed across stdout and stderr',
     threatClass: 'Subprocess Env Exfiltration',
     severity: 'critical',
     attackNarrative:

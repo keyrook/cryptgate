@@ -426,6 +426,35 @@ export class GateCoordinator {
       const snap = this.manager.getSnapshot(getMatch[1]!);
       return snap ? jsonResponse(200, snap) : jsonResponse(404, { error: 'Gate not found' });
     }
+    if (getMatch && method === 'PATCH') {
+      const authErr = this.checkOperator(getMatch[1]!, request);
+      if (authErr) return authErr;
+      const bodyRes = await readLimitedText(request);
+      if (!bodyRes.ok) return bodyRes.response;
+      try {
+        const patch = JSON.parse(bodyRes.text || '{}') as Record<string, unknown>;
+        const snap = this.manager.updateGatePolicy(getMatch[1]!, {
+          paused: typeof patch.paused === 'boolean' ? patch.paused : undefined,
+          allowedPaths: Array.isArray(patch.allowedPaths)
+            ? patch.allowedPaths.map((p) => String(p))
+            : undefined,
+          readOnly: typeof patch.readOnly === 'boolean' ? patch.readOnly : undefined,
+          requireApproval:
+            typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
+          maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
+          clearSessionApproval:
+            typeof patch.clearSessionApproval === 'boolean'
+              ? patch.clearSessionApproval
+              : undefined,
+        });
+        await this.manager.flushPersistence();
+        return snap ? jsonResponse(200, snap) : jsonResponse(404, { error: 'Gate not found' });
+      } catch (err) {
+        return jsonResponse(400, {
+          error: err instanceof Error ? err.message : 'Invalid policy update',
+        });
+      }
+    }
 
     // 2. Live Disposable Streamable HTTP MCP Endpoint (`/g/:id/mcp`)
     const mcpMatch = path.match(/^\/g\/([^/]+)\/mcp$/);

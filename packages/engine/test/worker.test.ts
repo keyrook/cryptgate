@@ -596,4 +596,86 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(rowAfterAlarm).toContain('"encryptedSecret":null');
     expect(rowAfterAlarm).toContain('"secret":null');
   });
+
+  it('enforces operator auth on PATCH /api/gates/:id and persists paused/policy updates in SQLite', async () => {
+    const sharedSql = createMockSqliteStorage();
+    const doState: DurableObjectStateLike = { storage: { sql: sharedSql } };
+    const env = createMockEnv(doState);
+
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Patchable DO Proxy',
+          upstreamKind: 'builtin-echo',
+          allowedPaths: ['/v1/customers/*'],
+          readOnly: true,
+          maxCalls: 5,
+          ttlMinutes: 15,
+          requireApproval: false,
+        }),
+      }),
+      env,
+    );
+    const created = (await createRes.json()) as { id: string; operatorToken: string };
+
+    // Unauthorized PATCH -> 401
+    const unauthPatch = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused: true }),
+      }),
+      env,
+    );
+    expect(unauthPatch.status).toBe(401);
+
+    // Operator PATCH pause -> 200 and live proxy returns 423 GATE_PAUSED
+    const pauseRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': created.operatorToken,
+        },
+        body: JSON.stringify({ paused: true, allowedPaths: ['/v1/customers/*', '/v1/orders/*'] }),
+      }),
+      env,
+    );
+    expect(pauseRes.status).toBe(200);
+    const pausedSnap = (await pauseRes.json()) as { paused: boolean; allowedPaths: string[] };
+    expect(pausedSnap.paused).toBe(true);
+    expect(pausedSnap.allowedPaths).toEqual(['/v1/customers/*', '/v1/orders/*']);
+
+    // Cold-restart Durable Object over same SQLite -> paused state persists!
+    const envAfterRestart = createMockEnv(doState);
+    const callWhilePaused = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/orders/ord_1`, { method: 'GET' }),
+      envAfterRestart,
+    );
+    expect(callWhilePaused.status).toBe(423);
+    expect(await callWhilePaused.text()).toContain('GATE_PAUSED');
+
+    // Operator resumes -> /v1/orders/ord_1 succeeds!
+    const resumeRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': created.operatorToken,
+        },
+        body: JSON.stringify({ paused: false }),
+      }),
+      envAfterRestart,
+    );
+    expect(resumeRes.status).toBe(200);
+
+    const callAfterResume = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/orders/ord_1`, { method: 'GET' }),
+      envAfterRestart,
+    );
+    expect(callAfterResume.status).toBe(200);
+    expect(await callAfterResume.text()).toContain('ord_1');
+  });
 });
