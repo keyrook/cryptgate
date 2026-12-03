@@ -14,18 +14,18 @@ Requests are checked against your allowed paths and HTTP methods, optionally pau
 
 ## Architecture
 
-- `packages/engine` (`@cryptgate/engine`): zero-dependency TypeScript core shared across Cloudflare Workers, Node 22, and the browser. Handles host/path allowlists, iterative percent-decoding (`%252e%252e`), SSRF blocking (private IPs, loopback, cloud metadata), redirect blocking (`3xx`), sanitized static upstream headers (e.g. `anthropic-version`, `X-GitHub-Api-Version`), hot policy updates (`PATCH /api/gates/:id` pause/resume, path/quota/TTL extension), 7-encoding response redaction (raw, Base64, Base64URL, hex, URL-encoded, HTTP Basic), RFC 6238 TOTP, ECDSA P-256 hash-chained audit logs, and offline `.env` secret scanning.
-- `worker/src/index.ts` & `wrangler.jsonc`: Cloudflare Worker with a SQLite-backed Durable Object (`GateCoordinator`). Encrypts stored keys with AES-256-GCM at rest, removes them immediately on revoke or Durable Object alarm expiry, holds live HTTP and MCP requests open while waiting for approval, requires a one-time 256-bit `operatorToken` for control-plane calls, and persists active proxies, policy edits, and signing keys across hibernation.
-- `web` (`@cryptgate/web`): minimal light/dark browser console with 4 tabs (`Proxies`, `Test cases`, `.env scanner`, `Kiro app`), provider presets, approval countdown & keyboard shortcuts (`Y`/`S`/`N`), desktop notifications, filterable request inspector, and offline receipt file verifier.
+- `packages/engine` (`@cryptgate/engine`): zero-dependency TypeScript core shared across Cloudflare Workers, Node 22, and the browser. Handles host/path allowlists, explicit HTTP method allowlists, iterative percent-decoding (`%252e%252e`), SSRF blocking (private IPs, loopback, cloud metadata) for upstreams and approval webhooks, redirect blocking (`3xx`), sanitized static upstream headers (e.g. `anthropic-version`, `X-GitHub-Api-Version`), hot policy updates (`PATCH /api/gates/:id` pause/resume, path/method/quota/TTL extension, hot key rotation), 8-encoding response redaction (raw, Base64, Base64URL, hex, URL-encoded, JSON-escaped, HTTP Basic), RFC 6238 TOTP, ECDSA P-256 hash-chained audit logs, and offline `.env` secret scanning with SARIF v2.1.0 export.
+- `worker/src/index.ts` & `wrangler.jsonc`: Cloudflare Worker with a SQLite-backed Durable Object (`GateCoordinator`). Encrypts stored keys and approval webhook URLs with AES-256-GCM at rest, removes them immediately on revoke or Durable Object alarm expiry, holds live HTTP and MCP requests open while waiting for approval (optionally pinging Slack/Discord webhooks with zero secrets), requires a one-time 256-bit `operatorToken` for control-plane calls, and persists active proxies, policy edits, and signing keys across hibernation.
+- `web` (`@cryptgate/web`): minimal light/dark browser console with 4 tabs (`Proxies`, `Test cases`, `.env scanner`, `Kiro app`), provider presets, method-scoped rules, approval countdown & keyboard shortcuts (`Y`/`S`/`N`), desktop notifications, live key rotation, filterable request inspector, offline receipt file verifier, SARIF export, and live embedded Kiro Crew UI preview.
 - `app.json`, `agents/`, `skills/`, `crons/`, `ui/`: Kiro Crew app package (`gatekeeper-ops` and `secret-exorcist` agents, `zero-secret-ritual` skill, nightly audit cron, and embeddable Light/Dark UI panel with presets, auto-polling approvals, and request logs).
 - `.kiro/`: specs (`specs/cryptgate/`), steering rules (`steering/`), hooks (`hooks/`), MCP config (`settings/mcp.json`), and workspace agents (`agents/` discovered by `kiro-cli agent list`).
-- `bin/cryptgate.mjs`: CLI for creating proxies (`create`), live terminal approvals (`watch`), hot controls (`pause`, `resume`, `extend`, `revoke`), self-hosting (`serve`), offline receipt verification (`verify-audit`), scanning (`scan`), and wiring Kiro/Passhold (`wire`, `mcp`, `proxy`).
+- `bin/cryptgate.mjs`: CLI for creating proxies (`create`), live terminal approvals (`watch`), hot controls (`extend`, `rotate`, `pause`, `resume`, `revoke`), self-hosting (`serve`), offline receipt verification (`verify-audit`), scanning (`scan [--sanitize|--json|--sarif]`), and wiring Kiro/Passhold (`wire`, `mcp`, `proxy`).
 
 ## Local development
 
 ```bash
 npm install
-npm test            # 47 Vitest tests (Worker DO, AES-GCM, alarm purge, PATCH policy/TTL, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
+npm test            # 52 Vitest tests (Worker DO, AES-GCM, alarm purge, PATCH policy/TTL/rotate, webhooks, SARIF, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
 npm run typecheck   # TypeScript check across all workspaces
 npm run scan:self   # Secret scan across the repo
 npm run build       # Build engine, web app, and Kiro Crew UI
@@ -41,9 +41,11 @@ node bin/cryptgate.mjs create --preset openai --secret-env OPENAI_API_KEY --ttl 
 node bin/cryptgate.mjs create --preset echo
 node bin/cryptgate.mjs watch <gateId> --token <operatorToken>
 node bin/cryptgate.mjs extend <gateId> --minutes 15 --token <operatorToken>
+node bin/cryptgate.mjs rotate <gateId> --secret-env OPENAI_API_KEY_NEW --token <operatorToken>
 node bin/cryptgate.mjs pause <gateId> --token <operatorToken>
 node bin/cryptgate.mjs resume <gateId> --token <operatorToken>
 node bin/cryptgate.mjs revoke <gateId> --token <operatorToken>
+node bin/cryptgate.mjs scan .env --sarif > cryptgate.sarif
 ```
 
 Self-host the built server locally (no Cloudflare account needed):

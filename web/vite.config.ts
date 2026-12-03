@@ -176,6 +176,9 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
             ? patch.allowedPaths.map((p) => String(p))
             : undefined,
           readOnly: typeof patch.readOnly === 'boolean' ? patch.readOnly : undefined,
+          allowedMethods: Array.isArray(patch.allowedMethods)
+            ? (patch.allowedMethods.map((m) => String(m).toUpperCase()) as HttpMethod[])
+            : undefined,
           requireApproval:
             typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
           maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
@@ -184,6 +187,8 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
             patch.staticHeaders && typeof patch.staticHeaders === 'object' && !Array.isArray(patch.staticHeaders)
               ? (patch.staticHeaders as Record<string, string>)
               : undefined,
+          secretValue: typeof patch.secretValue === 'string' ? patch.secretValue : undefined,
+          webhookUrl: typeof patch.webhookUrl === 'string' ? patch.webhookUrl : undefined,
           clearSessionApproval:
             typeof patch.clearSessionApproval === 'boolean'
               ? patch.clearSessionApproval

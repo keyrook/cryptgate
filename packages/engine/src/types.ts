@@ -79,6 +79,7 @@ export type ScrubEncoding =
   | 'hex-lower'
   | 'hex-upper'
   | 'url-encoded'
+  | 'json-escaped'
   | 'basic-auth';
 
 export interface ScrubMatch {

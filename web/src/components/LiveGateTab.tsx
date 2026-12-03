@@ -69,6 +69,8 @@ export interface LiveGateTelemetry {
   revoked: boolean;
 }
 
+const EDITABLE_METHODS: readonly HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+
 export interface LiveGateSeed {
   label: string;
   upstreamKind: GateUpstreamKind;
@@ -78,6 +80,7 @@ export interface LiveGateSeed {
   headerPrefix: string;
   staticHeaders?: Record<string, string>;
   readOnly: boolean;
+  allowedMethods?: HttpMethod[];
   requireApproval: boolean;
   note: string;
 }
@@ -238,6 +241,8 @@ export function LiveGateTab({
   const [secretValue, setSecretValue] = useState('');
   const [allowedPaths, setAllowedPaths] = useState('/v1/customers/*');
   const [readOnly, setReadOnly] = useState(true);
+  const [allowedMethods, setAllowedMethods] = useState<HttpMethod[]>(['GET', 'POST']);
+  const [webhookUrl, setWebhookUrl] = useState('');
   const [maxCalls, setMaxCalls] = useState(10);
   const [ttlMinutes, setTtlMinutes] = useState(15);
   const [requireApproval, setRequireApproval] = useState(true);
@@ -262,9 +267,12 @@ export function LiveGateTab({
   const [editingPolicy, setEditingPolicy] = useState(false);
   const [editPaths, setEditPaths] = useState('');
   const [editReadOnly, setEditReadOnly] = useState(true);
+  const [editAllowedMethods, setEditAllowedMethods] = useState<HttpMethod[]>(['GET', 'POST']);
   const [editRequireApproval, setEditRequireApproval] = useState(true);
   const [editMaxCalls, setEditMaxCalls] = useState(10);
   const [editStaticHeadersText, setEditStaticHeadersText] = useState('');
+  const [editSecretValue, setEditSecretValue] = useState('');
+  const [editWebhookUrl, setEditWebhookUrl] = useState('');
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState<'ALL' | 'BLOCKED' | 'REDACTED' | 'ALLOWED'>('ALL');
@@ -425,6 +433,7 @@ export function LiveGateTab({
     setUpstreamOrigin(seedPreset.upstreamOrigin);
     setAllowedPaths(seedPreset.allowedPaths);
     setReadOnly(seedPreset.readOnly);
+    setAllowedMethods(seedPreset.allowedMethods ?? ['GET', 'POST']);
     setRequireApproval(seedPreset.requireApproval);
     if (seedPreset.headerName.toLowerCase() === 'x-api-key' && seedPreset.headerPrefix === '') {
       setAuthScheme(seedPreset.headerName === 'x-api-key' ? 'anthropic' : 'x-api-key');
@@ -560,6 +569,7 @@ export function LiveGateTab({
       setStaticHeadersText('');
       setAllowedPaths('/v1/models, /v1/responses');
       setReadOnly(false);
+      setAllowedMethods(['GET', 'POST']);
       setMaxCalls(20);
       setTtlMinutes(15);
       setRequireApproval(true);
@@ -572,6 +582,7 @@ export function LiveGateTab({
       setStaticHeadersText('anthropic-version: 2023-06-01');
       setAllowedPaths('/v1/messages');
       setReadOnly(false);
+      setAllowedMethods(['GET', 'POST']);
       setMaxCalls(20);
       setTtlMinutes(15);
       setRequireApproval(true);
@@ -612,6 +623,8 @@ export function LiveGateTab({
     staticHeaders?: Record<string, string>;
     allowedPaths: string[];
     readOnly: boolean;
+    allowedMethods?: HttpMethod[];
+    webhookUrl?: string;
     maxCalls: number;
     ttlMinutes: number;
     requireApproval: boolean;
@@ -671,6 +684,8 @@ export function LiveGateTab({
         .map((p) => p.trim())
         .filter(Boolean),
       readOnly,
+      allowedMethods: readOnly ? undefined : allowedMethods,
+      webhookUrl: webhookUrl.trim() || undefined,
       maxCalls,
       ttlMinutes,
       requireApproval,
@@ -1331,6 +1346,14 @@ export function LiveGateTab({
     }
   };
 
+  const toggleMethodInList = (list: HttpMethod[], method: HttpMethod): HttpMethod[] => {
+    if (list.includes(method)) {
+      const next = list.filter((m) => m !== method);
+      return next.length > 0 ? next : list;
+    }
+    return [...list, method];
+  };
+
   const handleOpenPolicyEditor = () => {
     if (!activeGate) return;
     if (editingPolicy) {
@@ -1340,9 +1363,18 @@ export function LiveGateTab({
     }
     setEditPaths(activeGate.allowedPaths.join(', '));
     setEditReadOnly(activeGate.readOnly);
+    setEditAllowedMethods(
+      activeGate.readOnly
+        ? ['GET', 'POST']
+        : activeGate.allowedMethods?.length
+          ? activeGate.allowedMethods
+          : ['GET', 'POST'],
+    );
     setEditRequireApproval(activeGate.requireApproval);
     setEditMaxCalls(activeGate.maxCalls);
     setEditStaticHeadersText(formatStaticHeadersText(activeGate.staticHeaders));
+    setEditSecretValue('');
+    setEditWebhookUrl('');
     setPolicyError(null);
     setEditingPolicy(true);
   };
@@ -1357,19 +1389,27 @@ export function LiveGateTab({
         .split(',')
         .map((p) => p.trim())
         .filter(Boolean);
+      const patchBody: Record<string, unknown> = {
+        allowedPaths: parsedPaths.length > 0 ? parsedPaths : ['/*'],
+        readOnly: editReadOnly,
+        allowedMethods: editReadOnly ? undefined : editAllowedMethods,
+        requireApproval: editRequireApproval,
+        maxCalls: editMaxCalls,
+        staticHeaders: parseStaticHeadersText(editStaticHeadersText),
+      };
+      if (editSecretValue.trim()) {
+        patchBody.secretValue = editSecretValue.trim();
+      }
+      if (editWebhookUrl.trim()) {
+        patchBody.webhookUrl = editWebhookUrl.trim();
+      }
       const res = await fetch(`/api/gates/${activeGate.id}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
         },
-        body: JSON.stringify({
-          allowedPaths: parsedPaths.length > 0 ? parsedPaths : ['/*'],
-          readOnly: editReadOnly,
-          requireApproval: editRequireApproval,
-          maxCalls: editMaxCalls,
-          staticHeaders: parseStaticHeadersText(editStaticHeadersText),
-        }),
+        body: JSON.stringify(patchBody),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -1377,6 +1417,8 @@ export function LiveGateTab({
       }
       const snap = (await res.json()) as PublicLiveGateSnapshot;
       setActiveGate(snap);
+      setEditSecretValue('');
+      setEditWebhookUrl('');
       setEditingPolicy(false);
     } catch (err) {
       setPolicyError(err instanceof Error ? err.message : 'Failed to update policy');
@@ -1668,6 +1710,20 @@ export function LiveGateTab({
                 </div>
               </div>
 
+              <div>
+                <label className="field-label" htmlFor="gate-webhook">
+                  Approval webhook (optional HTTPS, Slack/Discord)
+                </label>
+                <input
+                  id="gate-webhook"
+                  type="url"
+                  className="text-input"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://hooks.slack.com/services/..."
+                />
+              </div>
+
               <label
                 style={{
                   display: 'inline-flex',
@@ -1681,6 +1737,25 @@ export function LiveGateTab({
                 <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
                 Read-only (GET, HEAD, OPTIONS)
               </label>
+
+              {!readOnly && (
+                <div>
+                  <span className="field-label">Allowed HTTP methods</span>
+                  <div className="method-pills" role="group" aria-label="Allowed HTTP methods">
+                    {EDITABLE_METHODS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`method-pill ${allowedMethods.includes(m) ? 'active' : ''}`}
+                        aria-pressed={allowedMethods.includes(m)}
+                        onClick={() => setAllowedMethods((prev) => toggleMethodInList(prev, m))}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <label
                 style={{
@@ -2001,6 +2076,9 @@ export function LiveGateTab({
                     }}
                   >
                     /g/{activeGate.id} · {activeGate.upstreamOrigin}
+                    {activeGate.hasWebhook && activeGate.webhookHost
+                      ? ` · webhook: ${activeGate.webhookHost}`
+                      : ''}
                   </div>
                   <h2 className="case-h2 provider-inline">
                     {(() => {
@@ -2122,7 +2200,12 @@ export function LiveGateTab({
                   <span className="spec-k">Rules ({activeGate.headerName})</span>
                   <span className="spec-v spec-v-row">
                     <span>
-                      {activeGate.readOnly ? 'read-only' : 'read-write'} ·{' '}
+                      {activeGate.readOnly
+                        ? 'read-only'
+                        : activeGate.allowedMethods?.length && activeGate.allowedMethods.length < 7
+                          ? activeGate.allowedMethods.join(',')
+                          : 'read-write'}{' '}
+                      ·{' '}
                       {activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > nowMs
                         ? '15m'
                         : activeGate.requireApproval
@@ -2180,6 +2263,38 @@ export function LiveGateTab({
                       />
                     </div>
                   </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+                    <div>
+                      <label className="field-label" htmlFor="edit-live-rotate-secret">
+                        Rotate API key (optional, never shown)
+                      </label>
+                      <input
+                        id="edit-live-rotate-secret"
+                        type="password"
+                        className="text-input"
+                        value={editSecretValue}
+                        onChange={(e) => setEditSecretValue(e.target.value)}
+                        placeholder="Leave blank to keep current key"
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="edit-live-webhook">
+                        Approval webhook (HTTPS)
+                      </label>
+                      <input
+                        id="edit-live-webhook"
+                        type="url"
+                        className="text-input"
+                        value={editWebhookUrl}
+                        onChange={(e) => setEditWebhookUrl(e.target.value)}
+                        placeholder={
+                          activeGate.webhookHost
+                            ? `Active: ${activeGate.webhookHost} (paste to replace)`
+                            : 'https://hooks.slack.com/services/...'
+                        }
+                      />
+                    </div>
+                  </div>
                   <div style={{ marginBottom: 10 }}>
                     <label className="field-label" htmlFor="edit-live-static-headers">
                       Extra upstream headers (Name: Value per line)
@@ -2194,6 +2309,26 @@ export function LiveGateTab({
                       placeholder="anthropic-version: 2023-06-01"
                     />
                   </div>
+                  {!editReadOnly && (
+                    <div style={{ marginBottom: 10 }}>
+                      <span className="field-label">Allowed HTTP methods</span>
+                      <div className="method-pills" role="group" aria-label="Edit allowed HTTP methods">
+                        {EDITABLE_METHODS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className={`method-pill ${editAllowedMethods.includes(m) ? 'active' : ''}`}
+                            aria-pressed={editAllowedMethods.includes(m)}
+                            onClick={() =>
+                              setEditAllowedMethods((prev) => toggleMethodInList(prev, m))
+                            }
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="policy-editor-footer">
                     <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
                       <label className="inline-check">

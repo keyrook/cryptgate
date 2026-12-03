@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
 import { isLoopbackHost } from '@cryptgate/engine';
+import { CryptGateCrewPanel } from '../../../ui/src/index.js';
+
+interface CrewBridgeTabProps {
+  darkMode?: boolean;
+}
 
 const MANIFEST_FILES: Record<string, string> = {
   'app.json': JSON.stringify(
@@ -78,9 +83,14 @@ const MANIFEST_LABELS: Record<string, string> = {
   '.kiro/hooks/invariant-test-gate.json': 'hook: test-gate',
 };
 
-const LOCAL_COMMANDS = `# Create a temporary proxy from shell and approve in terminal
+const LOCAL_COMMANDS = `# Create a scoped proxy (GET/POST only) and approve in terminal
 npx cryptgate create --preset openai --secret-env OPENAI_API_KEY
 cryptgate watch <gateId> --token <operatorToken>
+cryptgate extend <gateId> --minutes 15 --token <operatorToken>
+cryptgate rotate <gateId> --secret-env OPENAI_API_KEY_NEW --token <operatorToken>
+
+# Export SARIF report for CI / GitHub Code Scanning
+cryptgate scan .env --sarif > cryptgate.sarif
 
 # Validate Kiro CLI agent config & start local loopback proxy
 kiro-cli agent validate .kiro/agents/gatekeeper-ops.json
@@ -90,7 +100,8 @@ npm run demo:live
 npm install -g @keyrook/passhold-cli
 passhold mcp --http --port 8765 --expires 8h`;
 
-export function CrewBridgeTab(): React.ReactElement {
+export function CrewBridgeTab({ darkMode = false }: CrewBridgeTabProps = {}): React.ReactElement {
+  const [crewView, setCrewView] = useState<'preview' | 'manifests'>('preview');
   const [selectedFile, setSelectedFile] = useState<string>('app.json');
   const [bridgeUrl, setBridgeUrl] = useState('http://127.0.0.1:8787/mcp');
   const [bridgeToken, setBridgeToken] = useState('');
@@ -194,9 +205,63 @@ export function CrewBridgeTab(): React.ReactElement {
     }
   };
 
+  const originBase =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://cryptgate.keyrook-labs.workers.dev';
+
   return (
     <div>
-      <div className="two-pane">
+      <div
+        className="section-bar"
+        style={{
+          marginBottom: 14,
+          paddingBottom: 10,
+          borderBottom: '1px solid var(--rule)',
+        }}
+      >
+        <div className="filter-pills" role="tablist" aria-label="Kiro Crew views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={crewView === 'preview'}
+            className={`filter-pill ${crewView === 'preview' ? 'active' : ''}`}
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            onClick={() => setCrewView('preview')}
+          >
+            Live Crew UI (/apps/cryptgate)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={crewView === 'manifests'}
+            className={`filter-pill ${crewView === 'manifests' ? 'active' : ''}`}
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            onClick={() => setCrewView('manifests')}
+          >
+            Manifests &amp; loopback
+          </button>
+        </div>
+        <span style={{ fontSize: 12, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
+          app.json · ui/dist/index.mjs · 2 agents · 1 skill · 1 cron
+        </span>
+      </div>
+
+      {crewView === 'preview' ? (
+        <div>
+          <p className="case-lead" style={{ marginBottom: 12 }}>
+            Interactive preview of the Kiro Crew UI module (<code>ui/src/index.tsx</code> →{' '}
+            <code>ui/dist/index.mjs</code>) mounted at <code>/apps/cryptgate</code> in root{' '}
+            <code>app.json</code>, connected directly to this server.
+          </p>
+          <CryptGateCrewPanel
+            initialServerBase={originBase}
+            initialDarkMode={darkMode}
+            embedded
+          />
+        </div>
+      ) : (
+        <div className="two-pane">
         <section className="pane">
           <div className="section-bar">
             <span className="eyebrow">Kiro app &amp; workspace manifests</span>
@@ -332,6 +397,7 @@ export function CrewBridgeTab(): React.ReactElement {
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

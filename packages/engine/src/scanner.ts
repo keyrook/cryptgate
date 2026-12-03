@@ -17,11 +17,25 @@ const PATTERN_RULES: PatternRule[] = [
     suggestedHost: 'api.stripe.com',
   },
   {
-    kind: 'OpenAI / AI Provider API Key',
+    kind: 'Anthropic API Key',
+    provider: 'Anthropic',
+    severity: 'critical',
+    regex: /\bsk-ant-api\d+-[0-9A-Za-z_-]{20,}\b/g,
+    suggestedHost: 'api.anthropic.com',
+  },
+  {
+    kind: 'OpenAI API Key',
     provider: 'OpenAI',
     severity: 'critical',
-    regex: /\bsk-(?:proj-|ant-api\d+-)?[0-9A-Za-z_-]{20,}\b/g,
+    regex: /\bsk-(?!ant-)(?:proj-|svcacct-)?[0-9A-Za-z_-]{20,}\b/g,
     suggestedHost: 'api.openai.com',
+  },
+  {
+    kind: 'Google / Gemini API Key',
+    provider: 'Google',
+    severity: 'critical',
+    regex: /\bAIza[0-9A-Za-z_-]{32,45}\b/g,
+    suggestedHost: 'generativelanguage.googleapis.com',
   },
   {
     kind: 'AWS Access Key ID',
@@ -31,11 +45,39 @@ const PATTERN_RULES: PatternRule[] = [
     suggestedHost: 'sts.amazonaws.com',
   },
   {
-    kind: 'GitHub Personal Access Token',
+    kind: 'GitHub Access Token',
     provider: 'GitHub',
     severity: 'critical',
-    regex: /\b(?:ghp_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,})\b/g,
+    regex: /\b(?:gh[pous]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{30,})\b/g,
     suggestedHost: 'api.github.com',
+  },
+  {
+    kind: 'npm Access Token',
+    provider: 'npm',
+    severity: 'critical',
+    regex: /\bnpm_[0-9A-Za-z]{30,}\b/g,
+    suggestedHost: 'registry.npmjs.org',
+  },
+  {
+    kind: 'HuggingFace Access Token',
+    provider: 'HuggingFace',
+    severity: 'high',
+    regex: /\bhf_[0-9A-Za-z]{24,}\b/g,
+    suggestedHost: 'api-inference.huggingface.co',
+  },
+  {
+    kind: 'Linear API Key',
+    provider: 'Linear',
+    severity: 'high',
+    regex: /\blin_api_[0-9A-Za-z]{28,}\b/g,
+    suggestedHost: 'api.linear.app',
+  },
+  {
+    kind: 'Resend API Key',
+    provider: 'Resend',
+    severity: 'high',
+    regex: /\bre_[0-9A-Za-z_]{20,}\b/g,
+    suggestedHost: 'api.resend.com',
   },
   {
     kind: 'Slack Bot / User Token',
@@ -229,5 +271,62 @@ export function sanitizeEnvText(input: string, vaultName = 'Agents'): {
   return {
     sanitized: out.join('\n'),
     replacedCount,
+  };
+}
+
+/**
+ * Exports a ScanReport as SARIF v2.1.0 JSON for GitHub Code Scanning / CI pipelines.
+ */
+export function exportScanReportSarif(report: ScanReport, artifactUri = '.env'): Record<string, unknown> {
+  const ruleMap = new Map<string, { id: string; name: string; shortDescription: { text: string } }>();
+  for (const f of report.findings) {
+    const ruleId = `cryptgate/${f.provider.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    if (!ruleMap.has(ruleId)) {
+      ruleMap.set(ruleId, {
+        id: ruleId,
+        name: f.kind,
+        shortDescription: { text: `Exposed ${f.kind}` },
+      });
+    }
+  }
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'CryptGate Secret Scanner',
+            informationUri: 'https://github.com/keyrook/cryptgate',
+            version: '1.0.0',
+            rules: Array.from(ruleMap.values()),
+          },
+        },
+        results: report.findings.map((f) => ({
+          ruleId: `cryptgate/${f.provider.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          level: f.severity === 'critical' || f.severity === 'high' ? 'error' : 'warning',
+          message: {
+            text: `${f.kind}${f.variableName ? ` (${f.variableName})` : ''}: ${f.maskedValue}. ${f.remediation}`,
+          },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: artifactUri },
+                region: {
+                  startLine: f.line,
+                  startColumn: f.column,
+                },
+              },
+            },
+          ],
+          properties: {
+            severity: f.severity,
+            entropy: f.entropy,
+            suggestedRef: f.suggestedRef,
+          },
+        })),
+      },
+    ],
   };
 }

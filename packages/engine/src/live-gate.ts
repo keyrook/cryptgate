@@ -32,9 +32,13 @@ export interface CreateLiveGateInput {
   staticHeaders?: Record<string, string>;
   allowedPaths: string[];
   readOnly: boolean;
+  /** Optional explicit HTTP method allowlist when readOnly is false (e.g. ['GET', 'POST']). */
+  allowedMethods?: HttpMethod[];
   maxCalls: number;
   ttlMinutes: number;
   requireApproval: boolean;
+  /** Optional SSRF-guarded HTTPS webhook URL (Slack/Discord/custom) alerted on pending approvals. */
+  webhookUrl?: string;
 }
 
 export interface LiveGateTrafficEvent {
@@ -72,10 +76,15 @@ export interface UpdateLiveGatePolicyInput {
   paused?: boolean;
   allowedPaths?: string[];
   readOnly?: boolean;
+  allowedMethods?: HttpMethod[];
   requireApproval?: boolean;
   maxCalls?: number;
   extendMinutes?: number;
   staticHeaders?: Record<string, string>;
+  /** Hot-rotate server-held API key without changing proxy URL (empty string clears secret). */
+  secretValue?: string;
+  /** Update or clear (empty string) SSRF-guarded HTTPS approval webhook URL. */
+  webhookUrl?: string;
   clearSessionApproval?: boolean;
 }
 
@@ -89,6 +98,9 @@ export interface PublicLiveGateSnapshot {
   staticHeaders: Record<string, string>;
   allowedPaths: string[];
   readOnly: boolean;
+  allowedMethods: HttpMethod[];
+  hasWebhook: boolean;
+  webhookHost: string | null;
   maxCalls: number;
   callsUsed: number;
   createdAt: number;
@@ -124,6 +136,8 @@ export interface PersistedLiveGateRecord {
   staticHeaders?: Record<string, string>;
   allowedPaths: string[];
   readOnly: boolean;
+  allowedMethods?: HttpMethod[];
+  webhookUrl?: string | null;
   maxCalls: number;
   callsUsed: number;
   createdAt: number;
@@ -155,6 +169,93 @@ interface InternalGateRecord extends PersistedLiveGateRecord {
       timer: ReturnType<typeof setTimeout>;
     }
   >;
+}
+
+const VALID_HTTP_METHODS: readonly HttpMethod[] = [
+  'GET',
+  'HEAD',
+  'OPTIONS',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+];
+const READ_ONLY_HTTP_METHODS: HttpMethod[] = ['GET', 'HEAD', 'OPTIONS'];
+
+function normalizeAllowedMethods(
+  input: HttpMethod[] | undefined,
+  readOnly: boolean,
+): HttpMethod[] {
+  if (readOnly) return [...READ_ONLY_HTTP_METHODS];
+  if (!Array.isArray(input) || input.length === 0) {
+    return [...VALID_HTTP_METHODS];
+  }
+  const seen = new Set<HttpMethod>();
+  for (const raw of input) {
+    const upper = String(raw).toUpperCase() as HttpMethod;
+    if (VALID_HTTP_METHODS.includes(upper)) seen.add(upper);
+  }
+  return seen.size > 0 ? Array.from(seen) : [...READ_ONLY_HTTP_METHODS];
+}
+
+function validateWebhookUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error('Approval webhook must be a valid HTTPS URL.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Approval webhook must use HTTPS.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Approval webhook must not embed credentials in URL userinfo.');
+  }
+  if (isPrivateOrMetadataHost(parsed.hostname)) {
+    throw new Error(
+      `SSRF guard blocked private, loopback, or metadata webhook host "${parsed.hostname}".`,
+    );
+  }
+  return parsed.toString();
+}
+
+function extractWebhookHost(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+export type WebhookNotifier = (
+  url: string,
+  payload: Record<string, unknown>,
+) => Promise<void>;
+
+async function defaultWebhookNotifier(
+  url: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4_000);
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'CryptGate-Webhook/1.0',
+      },
+      body: JSON.stringify(payload),
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+  } catch {
+    // Best-effort notification; never crash or unblock approval wait
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -306,6 +407,7 @@ async function defaultNodeBrowserFetch(
 export class LiveGateManager {
   private gates = new Map<string, InternalGateRecord>();
   private fetcher: ExternalFetcher;
+  private webhookNotifier: WebhookNotifier;
   private approvalTimeoutMs: number;
   private persistence?: LiveGatePersistenceAdapter;
   private auditKeyPromise: Promise<AuditKeyHandle> | null = null;
@@ -315,10 +417,12 @@ export class LiveGateManager {
 
   constructor(options?: {
     fetcher?: ExternalFetcher;
+    webhookNotifier?: WebhookNotifier;
     approvalTimeoutMs?: number;
     persistence?: LiveGatePersistenceAdapter;
   }) {
     this.fetcher = options?.fetcher ?? defaultNodeBrowserFetch;
+    this.webhookNotifier = options?.webhookNotifier ?? defaultWebhookNotifier;
     this.approvalTimeoutMs = options?.approvalTimeoutMs ?? APPROVAL_WAIT_MS;
     this.persistence = options?.persistence;
 
@@ -339,6 +443,7 @@ export class LiveGateManager {
         ...stored,
         paused: Boolean(stored.paused),
         secret: stored.revoked || stored.expiresAt <= now ? null : stored.secret,
+        webhookUrl: stored.revoked || stored.expiresAt <= now ? null : stored.webhookUrl ?? null,
         pending: new Map(),
       });
     }
@@ -379,6 +484,7 @@ export class LiveGateManager {
       secret: serializable.secret ? { ...serializable.secret } : null,
       staticHeaders: serializable.staticHeaders ? { ...serializable.staticHeaders } : {},
       allowedPaths: [...serializable.allowedPaths],
+      allowedMethods: serializable.allowedMethods ? [...serializable.allowedMethods] : undefined,
       events: [...serializable.events],
       auditEntries: [...serializable.auditEntries],
     };
@@ -486,6 +592,9 @@ export class LiveGateManager {
 
     const headerName = input.headerName?.trim() || 'Authorization';
     const staticHeaders = sanitizeStaticHeaders(input.staticHeaders, headerName);
+    const readOnly = Boolean(input.readOnly);
+    const allowedMethods = normalizeAllowedMethods(input.allowedMethods, readOnly);
+    const webhookUrl = validateWebhookUrl(input.webhookUrl);
 
     const record: InternalGateRecord = {
       id,
@@ -498,7 +607,9 @@ export class LiveGateManager {
       headerPrefix: input.headerPrefix ?? 'Bearer ',
       staticHeaders,
       allowedPaths: paths,
-      readOnly: Boolean(input.readOnly),
+      readOnly,
+      allowedMethods,
+      webhookUrl,
       maxCalls,
       callsUsed: 0,
       createdAt: now,
@@ -557,8 +668,9 @@ export class LiveGateManager {
     const rec = this.gates.get(gateId);
     if (!rec) return null;
     rec.revoked = true;
-    // Shred secret immediately from memory and persistent storage upon revocation
+    // Shred secret and webhook URL immediately from memory and persistent storage upon revocation
     rec.secret = null;
+    rec.webhookUrl = null;
     rec.sessionApprovedUntil = null;
     for (const [ticketId, pending] of rec.pending.entries()) {
       clearTimeout(pending.timer);
@@ -612,7 +724,15 @@ export class LiveGateManager {
 
     if (typeof patch.readOnly === 'boolean' && patch.readOnly !== rec.readOnly) {
       rec.readOnly = patch.readOnly;
-      changes.push(patch.readOnly ? 'read-only' : 'read-write');
+      rec.allowedMethods = normalizeAllowedMethods(
+        patch.readOnly ? READ_ONLY_HTTP_METHODS : patch.allowedMethods,
+        patch.readOnly,
+      );
+      changes.push(patch.readOnly ? 'read-only' : `methods=${rec.allowedMethods.join(',')}`);
+    } else if (Array.isArray(patch.allowedMethods) && !rec.readOnly) {
+      const nextMethods = normalizeAllowedMethods(patch.allowedMethods, false);
+      rec.allowedMethods = nextMethods;
+      changes.push(`methods=${nextMethods.join(',')}`);
     }
 
     if (typeof patch.requireApproval === 'boolean' && patch.requireApproval !== rec.requireApproval) {
@@ -650,6 +770,31 @@ export class LiveGateManager {
       changes.push(`staticHeaders=${Object.keys(sanitized).join(',') || 'none'}`);
     }
 
+    let rotatedSecret = false;
+    if (typeof patch.secretValue === 'string') {
+      if (rec.expiresAt <= now) {
+        throw new Error('Cannot rotate key on an expired proxy.');
+      }
+      const trimmed = patch.secretValue.trim();
+      rec.secret = trimmed
+        ? {
+            id: `sec_${rec.id}`,
+            label: `gate-${rec.id.slice(-4)}`,
+            vault: 'LiveGate',
+            value: trimmed,
+            username: 'agent',
+          }
+        : null;
+      rotatedSecret = true;
+      changes.push(trimmed ? 'secret=rotated' : 'secret=cleared');
+    }
+
+    if (typeof patch.webhookUrl === 'string') {
+      const validated = validateWebhookUrl(patch.webhookUrl);
+      rec.webhookUrl = validated;
+      changes.push(validated ? `webhook=${extractWebhookHost(validated)}` : 'webhook=cleared');
+    }
+
     if (patch.clearSessionApproval && rec.sessionApprovedUntil !== null) {
       rec.sessionApprovedUntil = null;
       changes.push('sessionApproval=cleared');
@@ -658,10 +803,14 @@ export class LiveGateManager {
     if (changes.length > 0) {
       this.persistRecord(rec);
       void this.enqueueSignedAudit(rec, {
-        code: 'LIVE-POLICY',
+        code: rotatedSecret ? 'LIVE-ROTATE' : 'LIVE-POLICY',
         action: `PATCH /api/gates/${rec.id}`,
         verdict: rec.paused ? 'BLOCKED' : 'ALLOWED',
-        reasonCode: rec.paused ? 'GATE_PAUSED' : 'POLICY_UPDATED',
+        reasonCode: rec.paused
+          ? 'GATE_PAUSED'
+          : rotatedSecret
+            ? 'SECRET_ROTATED'
+            : 'POLICY_UPDATED',
         redactions: 0,
         detail: `Operator updated proxy policy (${changes.join(', ')}).`,
       });
@@ -690,6 +839,10 @@ export class LiveGateManager {
         if (rec.secret !== null) {
           rec.secret = null;
           purgedSecrets += 1;
+          dirty = true;
+        }
+        if (rec.webhookUrl) {
+          rec.webhookUrl = null;
           dirty = true;
         }
         if (rec.sessionApprovedUntil !== null) {
@@ -890,7 +1043,7 @@ export class LiveGateManager {
     const rawPathname = qIdx >= 0 ? normalizedPathInput.slice(0, qIdx) : normalizedPathInput;
     const rawQuery = qIdx >= 0 ? normalizedPathInput.slice(qIdx) : '';
 
-    // Method & canonical path bounds check (catches %252e%252e, null bytes, backslashes, read-only)
+    // Method & canonical path bounds check (catches %252e%252e, null bytes, backslashes, read-only, method allowlist)
     const bounds = validateMethodAndPathBounds(req.method, rawPathname, {
       id: rec.id,
       machineName: rec.label,
@@ -899,6 +1052,7 @@ export class LiveGateManager {
       allowedHosts: ['*'],
       allowedPaths: rec.allowedPaths,
       readOnly: rec.readOnly,
+      allowedMethods: normalizeAllowedMethods(rec.allowedMethods, rec.readOnly),
       approval: rec.requireApproval ? 'per-use' : 'none',
       expiresAt: rec.expiresAt,
       injection: { type: 'bearer' },
@@ -936,6 +1090,23 @@ export class LiveGateManager {
         clientAgent,
         ...(requestBodyPreview ? { bodyPreview: requestBodyPreview.slice(0, 240) } : {}),
       };
+
+      if (rec.webhookUrl) {
+        const secs = Math.max(1, Math.round(this.approvalTimeoutMs / 1000));
+        const summary = `CryptGate approval required (${rec.label}): ${info.method} ${info.path} — "${info.reason}". Open CryptGate to approve or deny within ${secs}s.`;
+        void this.webhookNotifier(rec.webhookUrl, {
+          text: summary,
+          content: summary,
+          event: 'cryptgate.approval_required',
+          gateId: rec.id,
+          label: rec.label,
+          ticketId: info.ticketId,
+          method: info.method,
+          path: info.path,
+          reason: info.reason,
+          expiresInSeconds: secs,
+        });
+      }
 
       const decision = await new Promise<'approve' | 'deny' | 'timeout'>((resolveDecision) => {
         const timer = setTimeout(() => {
@@ -1378,6 +1549,9 @@ export class LiveGateManager {
       staticHeaders: { ...(rec.staticHeaders ?? {}) },
       allowedPaths: [...rec.allowedPaths],
       readOnly: rec.readOnly,
+      allowedMethods: normalizeAllowedMethods(rec.allowedMethods, rec.readOnly),
+      hasWebhook: Boolean(rec.webhookUrl),
+      webhookHost: extractWebhookHost(rec.webhookUrl),
       maxCalls: rec.maxCalls,
       callsUsed: rec.callsUsed,
       createdAt: rec.createdAt,

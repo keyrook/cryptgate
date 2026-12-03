@@ -748,4 +748,96 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(echoRes.status).toBe(200);
     expect(await echoRes.text()).toContain('anthropic-version');
   });
+
+  it('encrypts rotated secretValue and webhookUrl with AES-256-GCM in SQLite and enforces allowedMethods across restart', async () => {
+    const sharedSql = createMockSqliteStorage();
+    const doState: DurableObjectStateLike = { storage: { sql: sharedSql } };
+    const env1 = createMockEnv(doState);
+
+    const webhookSecretUrl = 'https://hooks.slack.com/services/T11/B22/DO_SECRET_PATH_999';
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Method + Rotate DO Proxy',
+          upstreamKind: 'builtin-echo',
+          secretValue: 'cg_do_secret_v1_old',
+          allowedPaths: ['/v1/messages'],
+          readOnly: false,
+          allowedMethods: ['GET', 'POST'],
+          webhookUrl: webhookSecretUrl,
+          maxCalls: 5,
+          ttlMinutes: 15,
+          requireApproval: false,
+        }),
+      }),
+      env1,
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      id: string;
+      operatorToken: string;
+      allowedMethods: string[];
+      hasWebhook: boolean;
+      webhookHost: string | null;
+    };
+    expect(created.allowedMethods).toEqual(['GET', 'POST']);
+    expect(created.hasWebhook).toBe(true);
+    expect(created.webhookHost).toBe('hooks.slack.com');
+    expect(JSON.stringify(created)).not.toContain('DO_SECRET_PATH_999');
+
+    // Rotate secret via PATCH -> neither old/new secret nor webhook path appears in raw SQLite!
+    const rotateRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': created.operatorToken,
+        },
+        body: JSON.stringify({ secretValue: 'cg_do_secret_v2_rotated_777' }),
+      }),
+      env1,
+    );
+    expect(rotateRes.status).toBe(200);
+
+    const rawRow = sharedSql.dumpLiveGatePayloads().get(created.id) ?? '';
+    expect(rawRow).not.toContain('cg_do_secret_v2_rotated_777');
+    expect(rawRow).not.toContain('DO_SECRET_PATH_999');
+    expect(rawRow).toContain('"encryptedSecret"');
+    expect(rawRow).toContain('"encryptedWebhookUrl"');
+
+    // Cold-restart DO -> POST works with rotated key scrubbed, DELETE blocked 403!
+    const env2 = createMockEnv(doState);
+    const postRes = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hello: 'world' }),
+      }),
+      env2,
+    );
+    expect(postRes.status).toBe(200);
+    const postBody = await postRes.text();
+    expect(postBody).not.toContain('cg_do_secret_v2_rotated_777');
+    expect(postBody).toContain('[REDACTED:');
+
+    const delRes = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/messages`, { method: 'DELETE' }),
+      env2,
+    );
+    expect(delRes.status).toBe(403);
+
+    // Revoke shreds both encryptedSecret and encryptedWebhookUrl
+    await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}/revoke`, {
+        method: 'POST',
+        headers: { 'X-CryptGate-Operator-Token': created.operatorToken },
+      }),
+      env2,
+    );
+    const rawAfterRevoke = sharedSql.dumpLiveGatePayloads().get(created.id) ?? '';
+    expect(rawAfterRevoke).toContain('"encryptedSecret":null');
+    expect(rawAfterRevoke).toContain('"encryptedWebhookUrl":null');
+  });
 });

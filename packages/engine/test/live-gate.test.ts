@@ -494,4 +494,144 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     expect(finalSnap.events[0]!.strippedHeaders).toContain('X-API-Key');
     expect(finalSnap.events[0]!.requestBodyPreview).toContain('claude-3-7-sonnet');
   });
+
+  it('enforces explicit allowedMethods (GET, POST without DELETE) and hot-rotates API keys in place', async () => {
+    const seenAuths: string[] = [];
+    const mgr = new LiveGateManager({
+      fetcher: async (_url, init) => {
+        seenAuths.push(init.headers['Authorization'] ?? '');
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ echoed: init.headers['Authorization'] ?? '' }),
+        };
+      },
+    });
+
+    const gate = mgr.createGate({
+      label: 'OpenAI Scoped Method Proxy',
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.openai.com',
+      secretValue: 'cg_key_v1_original_secret_1111',
+      allowedPaths: ['/v1/responses'],
+      readOnly: false,
+      allowedMethods: ['GET', 'POST'],
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: false,
+    });
+
+    expect(gate.allowedMethods).toEqual(['GET', 'POST']);
+
+    // POST allowed
+    const postRes = await mgr.handleProxyCall(gate.id, {
+      method: 'POST',
+      rawPathAndQuery: '/v1/responses',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: 'hi' }),
+    });
+    expect(postRes.status).toBe(200);
+    expect(seenAuths[0]).toBe('Bearer cg_key_v1_original_secret_1111');
+    expect(postRes.body).not.toContain('cg_key_v1_original_secret_1111');
+
+    // DELETE blocked 403 even though readOnly is false!
+    const delRes = await mgr.handleProxyCall(gate.id, {
+      method: 'DELETE',
+      rawPathAndQuery: '/v1/responses',
+      headers: {},
+    });
+    expect(delRes.status).toBe(403);
+    expect(delRes.event.reasonCode).toBe('METHOD_NOT_ALLOWED');
+
+    // Hot-rotate secret without changing proxy URL
+    const rotated = mgr.updateGatePolicy(gate.id, {
+      secretValue: 'cg_key_v2_rotated_secret_2222',
+    });
+    expect(rotated?.hasSecret).toBe(true);
+    expect(JSON.stringify(rotated)).not.toContain('cg_key_v2_rotated_secret_2222');
+
+    const postAfterRotate = await mgr.handleProxyCall(gate.id, {
+      method: 'POST',
+      rawPathAndQuery: '/v1/responses',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: 'after-rotate' }),
+    });
+    expect(postAfterRotate.status).toBe(200);
+    expect(seenAuths[1]).toBe('Bearer cg_key_v2_rotated_secret_2222');
+    expect(postAfterRotate.body).not.toContain('cg_key_v2_rotated_secret_2222');
+    expect(postAfterRotate.body).toContain('[REDACTED:');
+  });
+
+  it('guards webhookUrl against SSRF, hides webhook path in snapshots, and fires zero-secret approval alerts', async () => {
+    const notifications: Array<{ url: string; payload: Record<string, unknown> }> = [];
+    const mgr = new LiveGateManager({
+      approvalTimeoutMs: 5000,
+      webhookNotifier: async (url, payload) => {
+        notifications.push({ url, payload });
+      },
+    });
+
+    // Rejects private/loopback or non-HTTPS webhook URLs
+    expect(() =>
+      mgr.createGate({
+        upstreamKind: 'builtin-echo',
+        allowedPaths: ['/v1/*'],
+        readOnly: true,
+        maxCalls: 5,
+        ttlMinutes: 15,
+        requireApproval: true,
+        webhookUrl: 'https://169.254.169.254/latest/meta-data',
+      }),
+    ).toThrow(/SSRF guard/);
+
+    expect(() =>
+      mgr.createGate({
+        upstreamKind: 'builtin-echo',
+        allowedPaths: ['/v1/*'],
+        readOnly: true,
+        maxCalls: 5,
+        ttlMinutes: 15,
+        requireApproval: true,
+        webhookUrl: 'http://hooks.slack.com/services/T00/B00/SECRET',
+      }),
+    ).toThrow(/HTTPS/);
+
+    const webhookFullUrl = 'https://hooks.slack.com/services/T00/B00/PRIVATE_WEBHOOK_TOKEN';
+    const gateSecret = 'cg_webhook_test_secret_998877';
+    const gate = mgr.createGate({
+      label: 'Webhook Alert Proxy',
+      upstreamKind: 'builtin-echo',
+      secretValue: gateSecret,
+      allowedPaths: ['/v1/customers/*'],
+      readOnly: true,
+      maxCalls: 5,
+      ttlMinutes: 15,
+      requireApproval: true,
+      webhookUrl: webhookFullUrl,
+    });
+
+    // Public snapshot only exposes hostname, NEVER full secret webhook path
+    expect(gate.hasWebhook).toBe(true);
+    expect(gate.webhookHost).toBe('hooks.slack.com');
+    expect(JSON.stringify(gate)).not.toContain('PRIVATE_WEBHOOK_TOKEN');
+
+    const pendingCall = mgr.handleProxyCall(gate.id, {
+      method: 'GET',
+      rawPathAndQuery: '/v1/customers/cus_77',
+      headers: { 'X-CryptGate-Reason': 'Check invoice' },
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]!.url).toBe(webhookFullUrl);
+    const payloadStr = JSON.stringify(notifications[0]!.payload);
+    expect(payloadStr).toContain('/v1/customers/cus_77');
+    expect(payloadStr).not.toContain(gateSecret);
+    expect(payloadStr).not.toContain(gate.operatorToken);
+
+    const ticketId = mgr.getSnapshot(gate.id)!.pendingApprovals[0]!.ticketId;
+    mgr.decideApproval(gate.id, ticketId, 'approve');
+    const res = await pendingCall;
+    expect(res.status).toBe(200);
+  });
 });

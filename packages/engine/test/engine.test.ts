@@ -5,6 +5,7 @@ import {
   canonicalizePath,
   encodeSecretPreviewVariants,
   evaluateZeroSecretGate,
+  exportScanReportSarif,
   generateKiroBundle,
   hostMatchesAllowlist,
   sanitizeEnvText,
@@ -217,5 +218,66 @@ describe('ATK-07 run_command scrubbing & .env sanitizer', () => {
     expect(sanitized).toContain('STRIPE_KEY=passhold://ProdAgents/stripe-key');
     expect(sanitized).toContain('PUBLIC_MODE=prod');
     expect(sanitized).not.toContain(fakeKey);
+  });
+
+  it('scrubs JSON-escaped secret forms (\\/ and \\u002b/\\u002f/\\u003d)', () => {
+    const secret = {
+      id: 'sec_json',
+      label: 'json-key',
+      vault: 'Agents',
+      value: 'cg_json+test/secret=2026',
+    };
+    const slashEscaped = secret.value.replace(/\//g, '\\/');
+    const unicodeEscaped = secret.value
+      .replace(/\+/g, '\\u002b')
+      .replace(/\//g, '\\u002f')
+      .replace(/=/g, '\\u003d');
+    const payload = `{"slash":"${slashEscaped}","unicode":"${unicodeEscaped}"}`;
+    const res = scrubText(payload, [secret]);
+    expect(res.totalRedactions).toBe(2);
+    expect(res.text).not.toContain(slashEscaped);
+    expect(res.text).not.toContain(unicodeEscaped);
+    expect(res.text).toContain('[REDACTED:json-key:json-escaped]');
+  });
+
+  it('distinguishes Anthropic vs OpenAI, detects Gemini/npm/HuggingFace/Linear/Resend, and exports SARIF v2.1.0', () => {
+    const fakeAnthropic = ['sk', 'ant', 'api03', '9K2mPqR4sT6uV8wX0yZ1aB2cD3eF4gH5jK'].join('-');
+    const fakeOpenAi = ['sk', 'proj', '7x9K2mPqR4sT6uV8wX0yZ1aB2cD3eF4g'].join('-');
+    const fakeGemini = ['AIza', 'SyB7x9K2mPqR4sT6uV8wX0yZ1aB2cD3eF4gH5jK'].join('');
+    const fakeNpm = ['npm', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('_');
+    const fakeHf = ['hf', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4'].join('_');
+    const fakeLinear = ['lin', 'api', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'].join('_');
+    const fakeResend = ['re', 'A1b2C3d4E5f6G7h8I9j0K1l2M3'].join('_');
+
+    const envText = [
+      `ANTHROPIC_API_KEY=${fakeAnthropic}`,
+      `OPENAI_API_KEY=${fakeOpenAi}`,
+      `GEMINI_API_KEY=${fakeGemini}`,
+      `NPM_TOKEN=${fakeNpm}`,
+      `HF_TOKEN=${fakeHf}`,
+      `LINEAR_KEY=${fakeLinear}`,
+      `RESEND_KEY=${fakeResend}`,
+    ].join('\n');
+
+    const report = scanTextForSecrets(envText);
+    expect(report.findings).toHaveLength(7);
+    expect(report.findings.find((f) => f.variableName === 'ANTHROPIC_API_KEY')?.provider).toBe('Anthropic');
+    expect(report.findings.find((f) => f.variableName === 'ANTHROPIC_API_KEY')?.remediation).toContain(
+      'api.anthropic.com',
+    );
+    expect(report.findings.find((f) => f.variableName === 'OPENAI_API_KEY')?.provider).toBe('OpenAI');
+    expect(report.findings.find((f) => f.variableName === 'GEMINI_API_KEY')?.provider).toBe('Google');
+    expect(report.findings.find((f) => f.variableName === 'NPM_TOKEN')?.provider).toBe('npm');
+    expect(report.findings.find((f) => f.variableName === 'HF_TOKEN')?.provider).toBe('HuggingFace');
+    expect(report.findings.find((f) => f.variableName === 'LINEAR_KEY')?.provider).toBe('Linear');
+    expect(report.findings.find((f) => f.variableName === 'RESEND_KEY')?.provider).toBe('Resend');
+
+    const sarif = exportScanReportSarif(report, '.env.local') as {
+      version: string;
+      runs: Array<{ results: Array<{ ruleId: string; locations: unknown[] }> }>;
+    };
+    expect(sarif.version).toBe('2.1.0');
+    expect(sarif.runs[0]!.results).toHaveLength(7);
+    expect(sarif.runs[0]!.results[0]!.ruleId).toBe('cryptgate/anthropic');
   });
 });

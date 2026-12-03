@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   auditRepoFiles,
+  exportScanReportSarif,
   generateKiroBundle,
   parseGithubRepoInput,
   sanitizeEnvText,
@@ -51,8 +52,9 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerPrefix: '',
       staticHeaders: { 'anthropic-version': '2023-06-01' },
       readOnly: false,
+      allowedMethods: ['GET', 'POST'],
       requireApproval: true,
-      note: `Pre-filled from ${finding.kind} (line ${finding.line}) using x-api-key + anthropic-version headers.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) using x-api-key + anthropic-version headers (GET, POST only).`,
     };
   }
   if (haystack.includes('openai')) {
@@ -64,8 +66,64 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       headerName: 'Authorization',
       headerPrefix: 'Bearer ',
       readOnly: false,
+      allowedMethods: ['GET', 'POST'],
       requireApproval: true,
-      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into an approval-gated OpenAI proxy.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into an approval-gated OpenAI proxy (GET, POST only).`,
+    };
+  }
+  if (haystack.includes('google') || haystack.includes('gemini')) {
+    return {
+      label: `Gemini proxy (${finding.variableName || 'GEMINI'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://generativelanguage.googleapis.com',
+      allowedPaths: '/v1beta/models/*',
+      headerName: 'x-goog-api-key',
+      headerPrefix: '',
+      readOnly: false,
+      allowedMethods: ['GET', 'POST'],
+      requireApproval: true,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into a scoped Gemini API proxy.`,
+    };
+  }
+  if (haystack.includes('npm')) {
+    return {
+      label: `npm proxy (${finding.variableName || 'NPM'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://registry.npmjs.org',
+      allowedPaths: '/@keyrook/*',
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+      readOnly: true,
+      requireApproval: true,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into a read-only npm registry proxy.`,
+    };
+  }
+  if (haystack.includes('linear')) {
+    return {
+      label: `Linear proxy (${finding.variableName || 'LINEAR'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.linear.app',
+      allowedPaths: '/graphql',
+      headerName: 'Authorization',
+      headerPrefix: '',
+      readOnly: false,
+      allowedMethods: ['POST'],
+      requireApproval: true,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into an approval-gated Linear GraphQL proxy.`,
+    };
+  }
+  if (haystack.includes('resend')) {
+    return {
+      label: `Resend proxy (${finding.variableName || 'RESEND'})`,
+      upstreamKind: 'https-api',
+      upstreamOrigin: 'https://api.resend.com',
+      allowedPaths: '/emails',
+      headerName: 'Authorization',
+      headerPrefix: 'Bearer ',
+      readOnly: false,
+      allowedMethods: ['POST'],
+      requireApproval: true,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) into a manual-approval Resend proxy.`,
     };
   }
   if (haystack.includes('github')) {
@@ -113,12 +171,14 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
 
 function buildSampleEnv(): string {
   const sStripe = ['sk', 'live', '99887766554433221100aabbccdd'].join('_');
+  const sAnthropic = ['sk', 'ant', 'api03', '9K2mPqR4sT6uV8wX0yZ1aB2cD3eF4gH5jK'].join('-');
   const sGh = ['ghp', 'K9mN2pQ5rS8tU1vW4xY7zA0bC3dE6fG9h'].join('_');
   const sOpenAi = ['sk', 'proj', '7x9K2mPqR4sT6uV8wX0yZ1aB2cD3eF4g'].join('-');
   const sDb = ['postgresql://dev_admin:', 'Ex4mplePgP4ss99', '@db.internal:5432/app'].join('');
   return [
     '# Example .env exposed to a coding agent',
     `STRIPE_SECRET_KEY=${sStripe}`,
+    `ANTHROPIC_API_KEY=${sAnthropic}`,
     `GITHUB_TOKEN=${sGh}`,
     `OPENAI_API_KEY=${sOpenAi}`,
     `DATABASE_URL=${sDb}`,
@@ -304,6 +364,17 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
     const a = document.createElement('a');
     a.href = url;
     a.download = '.env.passhold';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSarif = () => {
+    const sarif = exportScanReportSarif(report, loadedFileName || '.env');
+    const blob = new Blob([JSON.stringify(sarif, null, 2)], { type: 'application/sarif+json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'cryptgate-scan.sarif.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -555,8 +626,11 @@ export function ExorcistTab({ onSealInLiveGate }: ExorcistTabProps = {}): React.
             <button type="button" className="act act-quiet" onClick={handleDownloadSanitizedEnv}>
               Download .env
             </button>
+            <button type="button" className="act act-quiet" onClick={handleDownloadSarif}>
+              SARIF
+            </button>
             <button type="button" className="act act-quiet" onClick={handleDownloadBundle}>
-              Download setup .sh
+              Setup .sh
             </button>
             <button type="button" className="act act-solid" onClick={handleCopy}>
               {copied ? 'Copied' : 'Copy'}

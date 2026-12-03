@@ -6,11 +6,18 @@ import {
   type CreatedLiveGateResult,
   type GateEvaluation,
   type GateUpstreamKind,
+  type HttpMethod,
   type PublicLiveGateSnapshot,
 } from '@cryptgate/engine';
 
 const DEFAULT_WORKER_URL = 'https://cryptgate.keyrook-labs.workers.dev';
 const LOCAL_SERVER_URL = 'http://127.0.0.1:4173';
+
+export interface CryptGateCrewPanelProps {
+  initialServerBase?: string;
+  initialDarkMode?: boolean;
+  embedded?: boolean;
+}
 
 interface CrewPreset {
   id: 'echo' | 'openai' | 'anthropic' | 'stripe' | 'github' | 'npm';
@@ -23,6 +30,7 @@ interface CrewPreset {
   staticHeaders?: Record<string, string>;
   allowedPaths: string;
   readOnly: boolean;
+  allowedMethods?: HttpMethod[];
   requireApproval: boolean;
   maxCalls: number;
 }
@@ -50,6 +58,7 @@ const CREW_PRESETS: ReadonlyArray<CrewPreset> = [
     headerPrefix: 'Bearer ',
     allowedPaths: '/v1/models, /v1/responses',
     readOnly: false,
+    allowedMethods: ['GET', 'POST'],
     requireApproval: true,
     maxCalls: 20,
   },
@@ -64,6 +73,7 @@ const CREW_PRESETS: ReadonlyArray<CrewPreset> = [
     staticHeaders: { 'anthropic-version': '2023-06-01' },
     allowedPaths: '/v1/messages',
     readOnly: false,
+    allowedMethods: ['GET', 'POST'],
     requireApproval: true,
     maxCalls: 20,
   },
@@ -126,15 +136,27 @@ function formatRemaining(expiresAt: number, nowMs: number): string {
  *      countdown, hot Pause/Resume, +15m TTL extend, Copy mcp.json, and live request log.
  *   2. Test cases: offline interactive verification of ATK-01..ATK-07.
  */
-export function CryptGateCrewPanel(): React.ReactElement {
+export function CryptGateCrewPanel({
+  initialServerBase,
+  initialDarkMode,
+  embedded = false,
+}: CryptGateCrewPanelProps = {}): React.ReactElement {
   const [darkMode, setDarkMode] = useState<boolean>(() =>
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-color-scheme: dark)').matches
-      ? true
-      : false,
+    typeof initialDarkMode === 'boolean'
+      ? initialDarkMode
+      : typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-color-scheme: dark)').matches
+        ? true
+        : false,
   );
   const [panelTab, setPanelTab] = useState<'live' | 'invariants'>('live');
-  const [serverBase, setServerBase] = useState(DEFAULT_WORKER_URL);
+  const [serverBase, setServerBase] = useState(initialServerBase || DEFAULT_WORKER_URL);
+
+  useEffect(() => {
+    if (typeof initialDarkMode === 'boolean') {
+      setDarkMode(initialDarkMode);
+    }
+  }, [initialDarkMode]);
   const [presetId, setPresetId] = useState<CrewPreset['id']>('echo');
   const [allowedPaths, setAllowedPaths] = useState('/v1/customers/*');
   const [secretValue, setSecretValue] = useState('');
@@ -247,6 +269,7 @@ export function CryptGateCrewPanel(): React.ReactElement {
           staticHeaders: activePreset.staticHeaders,
           allowedPaths: parsedPaths.length > 0 ? parsedPaths : ['/*'],
           readOnly: activePreset.readOnly,
+          allowedMethods: activePreset.allowedMethods,
           maxCalls: activePreset.maxCalls,
           ttlMinutes: 15,
           requireApproval: activePreset.requireApproval,
@@ -430,21 +453,23 @@ export function CryptGateCrewPanel(): React.ReactElement {
           >
             Test cases ({ARENA_SCENARIOS.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setDarkMode((d) => !d)}
-            style={{
-              background: 'transparent',
-              color: palette.ink2,
-              border: `1px solid ${palette.rule}`,
-              borderRadius: 6,
-              padding: '5px 9px',
-              fontSize: 11.5,
-              cursor: 'pointer',
-            }}
-          >
-            {darkMode ? 'Light' : 'Dark'}
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              style={{
+                background: 'transparent',
+                color: palette.ink2,
+                border: `1px solid ${palette.rule}`,
+                borderRadius: 6,
+                padding: '5px 9px',
+                fontSize: 11.5,
+                cursor: 'pointer',
+              }}
+            >
+              {darkMode ? 'Light' : 'Dark'}
+            </button>
+          )}
         </div>
       </header>
 

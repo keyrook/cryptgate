@@ -35,6 +35,18 @@ function toHex(value: string, upper: boolean): string {
   return out;
 }
 
+function toJsonSlashEscaped(value: string): string {
+  return value.replace(/\//g, '\\/');
+}
+
+function toJsonUnicodeEscaped(value: string): string {
+  return value
+    .replace(/\+/g, '\\u002b')
+    .replace(/\//g, '\\u002f')
+    .replace(/=/g, '\\u003d')
+    .replace(/&/g, '\\u0026');
+}
+
 interface Variant {
   needle: string;
   label: string;
@@ -77,6 +89,16 @@ function buildVariants(secret: SecretSpec): Variant[] {
   if (uriEncoded !== secret.value) {
     push(uriEncoded, 'url-encoded');
     push(uriEncoded.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()), 'url-encoded');
+  }
+
+  // JSON-escaped variants (escaped forward slashes `\/` and Unicode `\u002b`/`\u002f`/`\u003d`)
+  const slashEscaped = toJsonSlashEscaped(secret.value);
+  if (slashEscaped !== secret.value) {
+    push(slashEscaped, 'json-escaped');
+  }
+  const unicodeEscaped = toJsonUnicodeEscaped(secret.value);
+  if (unicodeEscaped !== secret.value) {
+    push(unicodeEscaped, 'json-escaped');
   }
 
   // Sort longest-first so composite forms (e.g. Basic auth) match before substrings
@@ -176,6 +198,7 @@ export function encodeSecretPreviewVariants(secret: SecretSpec): Record<ScrubEnc
     'hex-lower': toHex(secret.value, false),
     'hex-upper': toHex(secret.value, true),
     'url-encoded': encodeURIComponent(secret.value),
+    'json-escaped': toJsonUnicodeEscaped(secret.value),
     'basic-auth': toBase64(`${secret.username ?? ''}:${secret.value}`),
   };
 }

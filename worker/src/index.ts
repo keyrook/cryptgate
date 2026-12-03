@@ -95,9 +95,11 @@ interface EncryptedSecretEnvelope {
   ct: string;
 }
 
-interface StoredGateRowPayload extends Omit<PersistedLiveGateRecord, 'secret'> {
+interface StoredGateRowPayload extends Omit<PersistedLiveGateRecord, 'secret' | 'webhookUrl'> {
   secret: null;
+  webhookUrl?: null;
   encryptedSecret: EncryptedSecretEnvelope | null;
+  encryptedWebhookUrl?: EncryptedSecretEnvelope | null;
 }
 
 const textEncoder = new TextEncoder();
@@ -144,6 +146,41 @@ async function loadOrCreateWrapKey(
     bytesToBase64(rawKey),
   );
   return subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+async function encryptStringAtRest(
+  value: string | null | undefined,
+  wrapKey: CryptoKey,
+): Promise<EncryptedSecretEnvelope | null> {
+  if (!value) return null;
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const plain = textEncoder.encode(value);
+  const ctBuf = await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, wrapKey, plain);
+  return {
+    alg: 'AES-256-GCM',
+    iv: bytesToBase64(iv),
+    ct: bytesToBase64(new Uint8Array(ctBuf)),
+  };
+}
+
+async function decryptStringAtRest(
+  envelope: EncryptedSecretEnvelope | null | undefined,
+  wrapKey: CryptoKey,
+): Promise<string | null> {
+  if (!envelope || envelope.alg !== 'AES-256-GCM') return null;
+  try {
+    const ivRaw = base64ToBytes(envelope.iv);
+    const ctRaw = base64ToBytes(envelope.ct);
+    const iv = new Uint8Array(ivRaw.byteLength);
+    iv.set(ivRaw);
+    const ct = new Uint8Array(ctRaw.byteLength);
+    ct.set(ctRaw);
+    const plainBuf = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, wrapKey, ct);
+    return textDecoder.decode(plainBuf);
+  } catch {
+    return null;
+  }
 }
 
 async function encryptSecretAtRest(
@@ -243,14 +280,19 @@ export class GateCoordinator {
       },
       async saveGate(record: PersistedLiveGateRecord): Promise<void> {
         const wrapKey = await wrapKeyPromise;
-        const { secret, ...rest } = record;
+        const { secret, webhookUrl, ...rest } = record;
         const encryptedSecret = record.revoked
           ? null
           : await encryptSecretAtRest(secret, wrapKey);
+        const encryptedWebhookUrl = record.revoked
+          ? null
+          : await encryptStringAtRest(webhookUrl, wrapKey);
         const stored: StoredGateRowPayload = {
           ...rest,
           secret: null,
+          webhookUrl: null,
           encryptedSecret,
+          encryptedWebhookUrl,
         };
         sql.exec(
           'INSERT OR REPLACE INTO live_gates (id, expires_at, payload) VALUES (?, ?, ?)',
@@ -294,15 +336,20 @@ export class GateCoordinator {
         try {
           const parsed = JSON.parse(row.payload) as Partial<StoredGateRowPayload> & {
             secret?: SecretSpec | null;
+            webhookUrl?: string | null;
           };
           if (!parsed.id) continue;
           const decrypted = parsed.encryptedSecret
             ? await decryptSecretAtRest(parsed.encryptedSecret, wrapKey)
             : parsed.secret ?? null;
-          const { encryptedSecret: _enc, ...base } = parsed;
+          const decryptedWebhook = parsed.encryptedWebhookUrl
+            ? await decryptStringAtRest(parsed.encryptedWebhookUrl, wrapKey)
+            : parsed.webhookUrl ?? null;
+          const { encryptedSecret: _enc, encryptedWebhookUrl: _encHook, ...base } = parsed;
           hydrated.push({
             ...(base as PersistedLiveGateRecord),
             secret: decrypted,
+            webhookUrl: decryptedWebhook,
           });
         } catch {
           // Skip malformed rows safely
@@ -439,6 +486,9 @@ export class GateCoordinator {
             ? patch.allowedPaths.map((p) => String(p))
             : undefined,
           readOnly: typeof patch.readOnly === 'boolean' ? patch.readOnly : undefined,
+          allowedMethods: Array.isArray(patch.allowedMethods)
+            ? (patch.allowedMethods.map((m) => String(m).toUpperCase()) as HttpMethod[])
+            : undefined,
           requireApproval:
             typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
           maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
@@ -447,6 +497,8 @@ export class GateCoordinator {
             patch.staticHeaders && typeof patch.staticHeaders === 'object' && !Array.isArray(patch.staticHeaders)
               ? (patch.staticHeaders as Record<string, string>)
               : undefined,
+          secretValue: typeof patch.secretValue === 'string' ? patch.secretValue : undefined,
+          webhookUrl: typeof patch.webhookUrl === 'string' ? patch.webhookUrl : undefined,
           clearSessionApproval:
             typeof patch.clearSessionApproval === 'boolean'
               ? patch.clearSessionApproval

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ARENA_SCENARIOS,
   ApprovalGate,
@@ -127,13 +127,23 @@ export function App(): React.ReactElement {
   const signQueueRef = useRef<Promise<void>>(Promise.resolve());
   const gauntletTimersRef = useRef<number[]>([]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage write errors
     }
+    const raf = window.requestAnimationFrame(() => {
+      document
+        .querySelectorAll<HTMLElement>('.wire-pre, .inspector-pre, .inspector-box')
+        .forEach((el) => {
+          el.style.transform = 'translateZ(0)';
+          void el.offsetHeight;
+          el.style.transform = '';
+        });
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [theme]);
 
   const getKeyHandle = useCallback((): Promise<AuditKeyHandle> => {
@@ -548,7 +558,7 @@ export function App(): React.ReactElement {
             }}
           />
         )}
-        {activeTab === 'crew' && <CrewBridgeTab />}
+        {activeTab === 'crew' && <CrewBridgeTab darkMode={theme === 'ink'} />}
       </main>
 
       <footer className="colophon">

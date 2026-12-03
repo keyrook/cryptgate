@@ -10,15 +10,15 @@
   - [x] WebCrypto RFC 6238 TOTP (`totp.ts`) and ECDSA P-256 hash-chained audit ledger (`audit-chain.ts`).
   - [x] MCP JSON-RPC trace builder (`mcp-trace.ts`), offline scanner & `.env` sanitizer (`scanner.ts`), live GitHub repo auditor (`github-auditor.ts`), Prompt Hijack Lab (`hijack-lab.ts`), and `ATK-01`–`ATK-07` scenarios (`scenarios.ts`).
 - [x] **3. Live Disposable Gates, Streamable HTTP MCP & Durable Object Backend**
-  - [x] `LiveGateManager` (`live-gate.ts`) with SSRF guard, quota/TTL enforcement, blocking HTTP & MCP approvals, per-gate 256-bit `operatorToken`, and ECDSA P-256 signed receipts.
-  - [x] Per-gate Streamable HTTP MCP (`2025-03-26`) endpoint at `/g/:id/mcp` (`initialize`, `tools/list`, `tools/call`).
-  - [x] Cloudflare Worker + SQLite-backed `GateCoordinator` Durable Object (`worker/src/index.ts`, `wrangler.jsonc`) preserving gates and ECDSA signing keys across hibernation.
+  - [x] `LiveGateManager` (`live-gate.ts`) with SSRF guard, quota/TTL enforcement, explicit `allowedMethods`, sanitized `staticHeaders`, blocking HTTP & MCP approvals with countdown + SSRF-safe webhooks, hot policy/TTL/key rotation (`PATCH /api/gates/:id`), per-gate 256-bit `operatorToken`, and ECDSA P-256 signed receipts.
+  - [x] Per-gate Streamable HTTP MCP (`2025-03-26`) endpoint at `/g/:id/mcp` (`initialize`, `ping`, `tools/list`, `tools/call`).
+  - [x] Cloudflare Worker + SQLite-backed `GateCoordinator` Durable Object (`worker/src/index.ts`, `wrangler.jsonc`) encrypting secrets & webhooks with AES-256-GCM at rest, purging expired secrets via DO `alarm()`, and preserving gates and ECDSA signing keys across hibernation.
   - [x] Stateless server-isolated proof endpoint (`POST /api/gate`, `edge-handler.ts`).
 - [x] **4. Kiro Crew App & Unified CLI**
-  - [x] Root `app.json`, `agents/secret-exorcist.json`, `agents/gatekeeper-ops.json`, `skills/zero-secret-ritual/SKILL.md`, `crons/nightly-secret-audit.json`.
-  - [x] Kiro Crew UI bundle (`ui/src/index.tsx` -> `ui/dist/index.mjs`) with Live Gate minting/approval and invariant checks.
-  - [x] Unified `bin/cryptgate.mjs` CLI (`serve`, `verify-audit`, `scan`, `mcp`, `proxy`, `wire`) and local demo scripts.
+  - [x] Root `app.json`, `agents/secret-exorcist.json`, `agents/gatekeeper-ops.json`, `skills/zero-secret-ritual/SKILL.md`, `crons/nightly-secret-audit.json`, plus `.kiro/agents/` workspace agents.
+  - [x] Kiro Crew UI bundle (`ui/src/index.tsx` -> `ui/dist/index.mjs`) with Light/Dark themes, 6 provider presets, auto-polling approvals, `Copy mcp.json`, `+15m`/`Pause`/`Revoke`, request logs, and embedded live preview in `Kiro app` tab.
+  - [x] Unified `bin/cryptgate.mjs` CLI (`create`, `watch`, `extend`, `rotate`, `pause`, `resume`, `revoke`, `serve`, `verify-audit`, `scan [--sanitize|--json|--sarif]`, `mcp`, `proxy`, `wire`) and local demo scripts.
 - [x] **5. Browser Workbench (`@cryptgate/web`) & Verification**
-  - [x] `01 Live Gate`: minting, `curl` / Kiro MCP JSON / SDK `baseURL` snippets, blocking approvals, live ECDSA verification/export, and synced Seismograph/KPI telemetry.
-  - [x] `02 Arena`, `03 Scanner`, and `04 Crew & Bridge` in Paper & Ink themes with interactive SVG airlock, Prompt Hijack Lab, live GitHub auditor, and loopback tester.
-  - [x] Full Vitest suite covering invariants, SSRF, operator auth/self-approval defense, Durable Object SQLite restart persistence, RFC 6238, ECDSA receipts, and MCP servers.
+  - [x] `Proxies`: provider presets, `curl` / Kiro MCP / Claude Code / TS SDK / Python snippets, blocking approvals with 45s countdown & `Y`/`S`/`N` shortcuts, desktop notifications, hot `Edit policy` / key rotation / `+15m` extend, filterable Request Inspector, and offline receipt file verifier.
+  - [x] `Test cases`, `.env scanner` (with SARIF v2.1.0 export & live GitHub auditor), and `Kiro app` (with live embedded Kiro Crew UI preview + loopback tester) in Light & Dark themes with responsive mobile support.
+  - [x] Full Vitest suite covering invariants, 8-encoding scrubbing, SARIF scanner, SSRF, operator auth/self-approval defense, Durable Object SQLite AES-GCM restart persistence & alarm purge, RFC 6238, ECDSA receipts, and MCP servers.

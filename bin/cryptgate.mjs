@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { extname, join, resolve } from 'node:path';
 import {
   LiveGateManager,
+  exportScanReportSarif,
   handleServerGateRequest,
   sanitizeEnvText,
   scanTextForSecrets,
@@ -37,18 +38,21 @@ Usage:
     --secret-env <ENV_VAR>                Read API key from an environment variable (never printed)
     --header <name> --prefix <prefix>     Custom auth header (default: Authorization / "Bearer ")
     --ttl <minutes> --max-calls <n>       Quota and expiry (default: 15m, 10 calls)
-    --write                               Allow POST/PUT/PATCH/DELETE (default: read-only)
+    --write                               Allow write requests (or combine with --methods GET,POST)
+    --methods <GET,POST,...>              Explicit allowed HTTP methods (disables read-only)
+    --webhook <https://...>               Optional Slack/Discord/HTTPS approval alert webhook
     --auto-approve                        Skip manual approval pause
     --server <url>                        Target server (default: https://cryptgate.keyrook-labs.workers.dev)
     --json                                Print raw JSON output
   cryptgate watch <id> --token <op>       Watch live traffic and approve/deny paused calls in terminal
   cryptgate extend <id> --token <op>      Extend proxy TTL by --minutes <n> (default: 15)
+  cryptgate rotate <id> --secret-env <V>  Hot-rotate stored API key without changing proxy URL
   cryptgate pause <id> --token <op>       Temporarily pause a proxy (returns HTTP 423)
   cryptgate resume <id> --token <op>      Resume a paused proxy
   cryptgate revoke <id> --token <op>      Revoke a proxy and delete its stored key
   cryptgate serve [--port 4173]           Run standalone self-hosted CryptGate UI + /g/:id/* + /g/:id/mcp on 127.0.0.1
   cryptgate verify-audit <receipt.json>   Verify ECDSA P-256 hash-chained audit receipt
-  cryptgate scan <file> [--sanitize]      Scan a file for exposed secrets (or emit passhold:// refs)
+  cryptgate scan <file> [--sanitize|--json|--sarif]  Scan a file for exposed secrets (or emit passhold:// / JSON / SARIF)
   cryptgate scan                          Run repository self-audit
   cryptgate mcp                           Run standalone stdio JSON-RPC 2.0 MCP demo server
   cryptgate proxy                         Run real 127.0.0.1 TCP proxy + echo/302 test rig
@@ -70,6 +74,7 @@ const CREATE_PRESETS = {
     headerPrefix: 'Bearer ',
     allowedPaths: ['/v1/models', '/v1/responses'],
     readOnly: false,
+    allowedMethods: ['GET', 'POST'],
     requireApproval: true,
     maxCalls: 20,
   },
@@ -82,6 +87,7 @@ const CREATE_PRESETS = {
     staticHeaders: { 'anthropic-version': '2023-06-01' },
     allowedPaths: ['/v1/messages'],
     readOnly: false,
+    allowedMethods: ['GET', 'POST'],
     requireApproval: true,
     maxCalls: 20,
   },
@@ -160,7 +166,9 @@ if (cmd === 'create') {
   const ttlArg = getFlagValue(args, '--ttl');
   const maxCallsArg = getFlagValue(args, '--max-calls');
   const labelArg = getFlagValue(args, '--label');
-  const writeMode = args.includes('--write');
+  const methodsArg = getFlagValue(args, '--methods');
+  const webhookArg = getFlagValue(args, '--webhook');
+  const writeMode = args.includes('--write') || Boolean(methodsArg);
   const autoApprove = args.includes('--auto-approve');
   const jsonOutput = args.includes('--json');
 
@@ -185,6 +193,13 @@ if (cmd === 'create') {
         .filter(Boolean)
     : preset?.allowedPaths ?? ['/v1/customers/*'];
 
+  const allowedMethods = methodsArg
+    ? methodsArg
+        .split(',')
+        .map((m) => m.trim().toUpperCase())
+        .filter(Boolean)
+    : preset?.allowedMethods;
+
   const payload = {
     label: labelArg || preset?.label || (upstreamOrigin ? `Proxy (${upstreamOrigin})` : 'Temporary proxy'),
     upstreamKind,
@@ -195,6 +210,8 @@ if (cmd === 'create') {
     staticHeaders: preset?.staticHeaders,
     allowedPaths,
     readOnly: writeMode ? false : preset?.readOnly ?? true,
+    allowedMethods,
+    webhookUrl: webhookArg || undefined,
     maxCalls: maxCallsArg ? Number(maxCallsArg) || 10 : preset?.maxCalls ?? 10,
     ttlMinutes: ttlArg ? Number(ttlArg) || 15 : 15,
     requireApproval: autoApprove ? false : preset?.requireApproval ?? true,
@@ -289,6 +306,49 @@ if (cmd === 'revoke') {
     process.exit(1);
   }
   console.log(`[cryptgate] Revoked ${gateId} (stored key deleted, future calls return HTTP 410).`);
+  process.exit(0);
+}
+
+if (cmd === 'rotate') {
+  const gateId = args.find((a) => !a.startsWith('--'));
+  const token = getFlagValue(args, '--token') || process.env.CRYPTGATE_OPERATOR_TOKEN;
+  const secretEnv = getFlagValue(args, '--secret-env');
+  const clearSecret = args.includes('--clear');
+  const serverBase = (
+    getFlagValue(args, '--server') || 'https://cryptgate.keyrook-labs.workers.dev'
+  ).replace(/\/+$/, '');
+  if (!gateId || !token || (!secretEnv && !clearSecret)) {
+    console.error('[cryptgate] Usage: cryptgate rotate <gateId> --secret-env <ENV_VAR> --token <operatorToken> [--server <url>]');
+    console.error('            Or pass --clear to remove the stored secret.');
+    process.exit(2);
+  }
+  let nextSecret = '';
+  if (!clearSecret && secretEnv) {
+    const val = process.env[secretEnv];
+    if (!val || !val.trim()) {
+      console.error(`[cryptgate] Environment variable ${secretEnv} is not set or empty.`);
+      process.exit(2);
+    }
+    nextSecret = val.trim();
+  }
+  const res = await fetch(`${serverBase}/api/gates/${encodeURIComponent(gateId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CryptGate-Operator-Token': token,
+    },
+    body: JSON.stringify({ secretValue: nextSecret }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.error(`[cryptgate] Rotate failed (HTTP ${res.status}): ${data.error || JSON.stringify(data)}`);
+    process.exit(1);
+  }
+  console.log(
+    clearSecret
+      ? `[cryptgate] Cleared stored API key on ${gateId} (proxy URL unchanged).`
+      : `[cryptgate] Rotated stored API key on ${gateId} (encrypted at rest, proxy URL unchanged).`,
+  );
   process.exit(0);
 }
 
@@ -594,6 +654,9 @@ if (cmd === 'serve') {
             ? patch.allowedPaths.map((p) => String(p))
             : undefined,
           readOnly: typeof patch.readOnly === 'boolean' ? patch.readOnly : undefined,
+          allowedMethods: Array.isArray(patch.allowedMethods)
+            ? patch.allowedMethods.map((m) => String(m).toUpperCase())
+            : undefined,
           requireApproval:
             typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
           maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
@@ -602,6 +665,8 @@ if (cmd === 'serve') {
             patch.staticHeaders && typeof patch.staticHeaders === 'object' && !Array.isArray(patch.staticHeaders)
               ? patch.staticHeaders
               : undefined,
+          secretValue: typeof patch.secretValue === 'string' ? patch.secretValue : undefined,
+          webhookUrl: typeof patch.webhookUrl === 'string' ? patch.webhookUrl : undefined,
           clearSessionApproval:
             typeof patch.clearSessionApproval === 'boolean'
               ? patch.clearSessionApproval
@@ -687,6 +752,8 @@ if (cmd === 'serve') {
 if (cmd === 'scan') {
   const target = args.find((a) => !a.startsWith('--'));
   const sanitize = args.includes('--sanitize');
+  const asJson = args.includes('--json');
+  const asSarif = args.includes('--sarif');
 
   if (!target) {
     const res = spawnSync(process.execPath, [resolve(ROOT, 'scripts/self-audit.mjs')], {
@@ -709,6 +776,14 @@ if (cmd === 'scan') {
   }
 
   const report = scanTextForSecrets(text);
+  if (asSarif) {
+    console.log(JSON.stringify(exportScanReportSarif(report, target), null, 2));
+    process.exit(report.findings.length > 0 ? 1 : 0);
+  }
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+    process.exit(report.findings.length > 0 ? 1 : 0);
+  }
   if (report.verdict === 'CLEAN') {
     console.log(`[cryptgate] CLEAN — ${target} (${report.linesScanned} lines, 0 secrets)`);
     process.exit(0);
