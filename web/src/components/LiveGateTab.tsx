@@ -495,48 +495,96 @@ export function LiveGateTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stopAllSignal]);
 
-  // Poll active gate every 750ms (and all session proxies every ~3s) so external curl/MCP calls & approvals appear live
+  const fastPoll = Boolean(
+    inFlightLabel ||
+      agentRunning ||
+      (activeGate && activeGate.pendingApprovals.length > 0),
+  );
+  const activeGateLive = Boolean(
+    activeGate && !activeGate.revoked && activeGate.expiresAt > nowMs - 2000,
+  );
+  const hasOtherLiveGates = allGates.some(
+    (g) => g.id !== activeGate?.id && !g.revoked && g.expiresAt > nowMs - 2000,
+  );
+
+  // Pure client-side 1s clock for TTL / approval countdowns (zero network requests)
   useEffect(() => {
-    if (!activeGate && allGates.length === 0) return;
-    let tickCount = 0;
-    const pollId = window.setInterval(() => {
+    if (!activeGateLive && !fastPoll) return;
+    const clockId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(clockId);
+  }, [activeGateLive, fastPoll]);
+
+  // Visibility-aware adaptive polling: 1s during active approval/in-flight calls, 4s while idle & visible, 0 when hidden or expired
+  useEffect(() => {
+    if (!activeGateLive && !hasOtherLiveGates) return;
+    const intervalMs = fastPoll ? 1000 : 4000;
+    let tickCount = 0;
+
+    const pollOnce = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       tickCount += 1;
-      void (async () => {
-        try {
-          if (activeGate && !activeGate.revoked) {
-            const opToken = getOperatorToken(activeGate.id);
-            if (opToken) {
-              const res = await fetch(`/api/gates/${activeGate.id}`, {
-                cache: 'no-store',
-                headers: { 'X-CryptGate-Operator-Token': opToken },
-              });
-              if (res.ok) {
-                const snap = (await res.json()) as PublicLiveGateSnapshot;
-                setActiveGate(snap);
-              }
+      try {
+        if (activeGate && !activeGate.revoked && activeGate.expiresAt > Date.now() - 2000) {
+          const opToken = getOperatorToken(activeGate.id);
+          if (opToken) {
+            const res = await fetch(`/api/gates/${activeGate.id}`, {
+              cache: 'no-store',
+              headers: { 'X-CryptGate-Operator-Token': opToken },
+            });
+            if (res.ok) {
+              const snap = (await res.json()) as PublicLiveGateSnapshot;
+              setActiveGate(snap);
             }
           }
-          if (tickCount % 4 === 0 && allGates.length > 1) {
-            const tokensHeader = getAllOperatorTokensHeader();
-            if (tokensHeader) {
-              const listRes = await fetch('/api/gates', {
-                cache: 'no-store',
-                headers: { 'X-CryptGate-Operator-Tokens': tokensHeader },
-              });
-              if (listRes.ok) {
-                const data = (await listRes.json()) as { gates?: PublicLiveGateSnapshot[] };
-                if (data.gates) setAllGates(data.gates);
-              }
-            }
-          }
-        } catch {
-          // Ignore poll errors
         }
-      })();
-    }, 750);
-    return () => window.clearInterval(pollId);
-  }, [activeGate?.id, activeGate?.revoked, allGates.length]);
+        if (tickCount % 4 === 0 && hasOtherLiveGates) {
+          const tokensHeader = getAllOperatorTokensHeader();
+          if (tokensHeader) {
+            const listRes = await fetch('/api/gates', {
+              cache: 'no-store',
+              headers: { 'X-CryptGate-Operator-Tokens': tokensHeader },
+            });
+            if (listRes.ok) {
+              const data = (await listRes.json()) as { gates?: PublicLiveGateSnapshot[] };
+              if (data.gates) setAllGates(data.gates);
+            }
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+
+    const pollId = window.setInterval(() => {
+      void pollOnce();
+    }, intervalMs);
+
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        setNowMs(Date.now());
+        void pollOnce();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      window.clearInterval(pollId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [
+    activeGate?.id,
+    activeGate?.revoked,
+    activeGate?.expiresAt,
+    activeGateLive,
+    hasOtherLiveGates,
+    fastPoll,
+  ]);
 
   const applyPreset = (
     preset: 'echo' | 'github' | 'openai' | 'anthropic' | 'stripe' | 'github-api',

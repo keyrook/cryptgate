@@ -222,27 +222,61 @@ export function CryptGateCrewPanel({
 
   const cleanBase = serverBase.replace(/\/+$/, '');
 
-  // Auto-poll active proxy every 1s so incoming MCP approvals and request logs appear automatically
+  const crewGateLive = Boolean(
+    liveGate && operatorToken && !liveGate.revoked && liveGate.expiresAt > nowMs - 2000,
+  );
+  const crewHasPending = Boolean(liveGate && liveGate.pendingApprovals.length > 0);
+
+  // Pure client-side 1s clock for countdowns (zero network calls)
   useEffect(() => {
-    if (!liveGate || !operatorToken || liveGate.revoked) return;
-    const id = window.setInterval(() => {
+    if (!crewGateLive) return;
+    const clockId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNowMs(Date.now());
-      void (async () => {
-        try {
-          const res = await fetch(`${cleanBase}/api/gates/${liveGate.id}`, {
-            cache: 'no-store',
-            headers: { 'X-CryptGate-Operator-Token': operatorToken },
-          });
-          if (res.ok) {
-            setLiveGate((await res.json()) as PublicLiveGateSnapshot);
-          }
-        } catch {
-          // Ignore transient polling failures
-        }
-      })();
     }, 1000);
-    return () => window.clearInterval(id);
-  }, [cleanBase, liveGate?.id, liveGate?.revoked, operatorToken]);
+    return () => window.clearInterval(clockId);
+  }, [crewGateLive]);
+
+  // Visibility-aware adaptive polling: 1.5s when pending approvals, 4s while idle & visible, 0 when hidden or expired
+  useEffect(() => {
+    if (!crewGateLive || !liveGate || !operatorToken) return;
+    const intervalMs = crewHasPending ? 1500 : 4000;
+
+    const pollOnce = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (liveGate.expiresAt <= Date.now() - 2000) return;
+      try {
+        const res = await fetch(`${cleanBase}/api/gates/${liveGate.id}`, {
+          cache: 'no-store',
+          headers: { 'X-CryptGate-Operator-Token': operatorToken },
+        });
+        if (res.ok) {
+          setLiveGate((await res.json()) as PublicLiveGateSnapshot);
+        }
+      } catch {
+        // Ignore transient polling failures
+      }
+    };
+
+    const id = window.setInterval(() => {
+      void pollOnce();
+    }, intervalMs);
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        setNowMs(Date.now());
+        void pollOnce();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      window.clearInterval(id);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [cleanBase, crewGateLive, crewHasPending, liveGate?.id, liveGate?.expiresAt, operatorToken]);
 
   const selectPreset = (preset: CrewPreset) => {
     setPresetId(preset.id);

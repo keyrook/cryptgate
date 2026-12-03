@@ -630,6 +630,13 @@ export class GateCoordinator {
   }
 }
 
+let isolateFallbackCoordinator: GateCoordinator | null = null;
+
+function isDurableObjectQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /exceeded.*durable object|durable objects.*free tier|free tier.*durable/i.test(msg);
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -666,9 +673,26 @@ export default {
 
     // Route all stateful Live Gate & MCP proxy calls to strongly-consistent Durable Object
     if (path.startsWith('/api/gates') || path.startsWith('/g/')) {
-      const id = env.GATE_COORDINATOR.idFromName('cryptgate-coordinator-v1');
-      const stub = env.GATE_COORDINATOR.get(id);
-      return stub.fetch(request);
+      const fallbackReq = request.clone();
+      try {
+        const id = env.GATE_COORDINATOR.idFromName('cryptgate-coordinator-v1');
+        const stub = env.GATE_COORDINATOR.get(id);
+        return await stub.fetch(request);
+      } catch (err) {
+        if (isDurableObjectQuotaError(err)) {
+          if (!isolateFallbackCoordinator) {
+            isolateFallbackCoordinator = new GateCoordinator();
+          }
+          const res = await isolateFallbackCoordinator.fetch(fallbackReq);
+          const headers = new Headers(res.headers);
+          headers.set('X-CryptGate-Storage', 'isolate-fallback');
+          return new Response(res.body, { status: res.status, headers });
+        }
+        return jsonResponse(503, {
+          error: 'COORDINATOR_UNAVAILABLE',
+          message: err instanceof Error ? err.message : 'Gate coordinator temporarily unavailable.',
+        });
+      }
     }
 
     // Serve static web/dist assets

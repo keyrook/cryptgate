@@ -908,4 +908,49 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(noWh.status).toBe(400);
     expect(await noWh.text()).toContain('No approval webhook');
   });
+
+  it('falls back cleanly to isolate coordinator instead of HTTP 500 if Durable Objects free-tier quota is exceeded', async () => {
+    const quotaEnv: WorkerEnv = {
+      GATE_COORDINATOR: {
+        idFromName: () => 'quota-exceeded',
+        get: () => ({
+          fetch: async () => {
+            throw new Error('Exceeded allowed volume of requests in Durable Objects free tier.');
+          },
+        }),
+      },
+      ASSETS: { fetch: async () => new Response('ok') },
+    };
+
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Fallback Proxy',
+          upstreamKind: 'builtin-echo',
+          allowedPaths: ['/v1/customers/*'],
+          readOnly: true,
+          maxCalls: 5,
+          ttlMinutes: 5,
+          requireApproval: false,
+        }),
+      }),
+      quotaEnv,
+    );
+    expect(createRes.status).toBe(201);
+    expect(createRes.headers.get('X-CryptGate-Storage')).toBe('isolate-fallback');
+    const created = (await createRes.json()) as { id: string; operatorToken: string };
+    expect(created.id).toMatch(/^cg_/);
+
+    const callRes = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/customers/cus_42`, {
+        method: 'GET',
+      }),
+      quotaEnv,
+    );
+    expect(callRes.status).toBe(200);
+    expect(callRes.headers.get('X-CryptGate-Storage')).toBe('isolate-fallback');
+    expect(await callRes.text()).toContain('[REDACTED:');
+  });
 });
