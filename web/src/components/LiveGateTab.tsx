@@ -501,10 +501,19 @@ export function LiveGateTab({
       (activeGate && activeGate.pendingApprovals.length > 0),
   );
   const activeGateLive = Boolean(
-    activeGate && !activeGate.revoked && activeGate.expiresAt > nowMs - 2000,
+    activeGate &&
+      !activeGate.revoked &&
+      !activeGate.paused &&
+      activeGate.callsUsed < activeGate.maxCalls &&
+      activeGate.expiresAt > nowMs - 2000,
   );
   const hasOtherLiveGates = allGates.some(
-    (g) => g.id !== activeGate?.id && !g.revoked && g.expiresAt > nowMs - 2000,
+    (g) =>
+      g.id !== activeGate?.id &&
+      !g.revoked &&
+      !g.paused &&
+      g.callsUsed < g.maxCalls &&
+      g.expiresAt > nowMs - 2000,
   );
 
   // Pure client-side 1s clock for TTL / approval countdowns (zero network requests)
@@ -517,10 +526,10 @@ export function LiveGateTab({
     return () => window.clearInterval(clockId);
   }, [activeGateLive, fastPoll]);
 
-  // Visibility-aware adaptive polling: 1s during active approval/in-flight calls, 4s while idle & visible, 0 when hidden or expired
+  // Visibility-aware adaptive polling: 1s during active approval/in-flight calls, 6s while idle & visible, 0 when hidden, paused, exhausted, or expired
   useEffect(() => {
-    if (!activeGateLive && !hasOtherLiveGates) return;
-    const intervalMs = fastPoll ? 1000 : 4000;
+    if (!activeGateLive && !hasOtherLiveGates && !fastPoll) return;
+    const intervalMs = fastPoll ? 1000 : 6000;
     let tickCount = 0;
 
     const pollOnce = async () => {

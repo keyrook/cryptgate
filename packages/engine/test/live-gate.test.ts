@@ -25,6 +25,27 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
         requireApproval: false,
       }),
     ).toThrow(/SSRF guard/);
+
+    // Omitting upstreamKind defaults safely to builtin-echo; invalid kinds fail closed
+    const defaulted = mgr.createGate({
+      allowedPaths: ['/v1/customers/*'],
+      readOnly: true,
+      maxCalls: 3,
+      ttlMinutes: 5,
+      requireApproval: false,
+    } as unknown as Parameters<LiveGateManager['createGate']>[0]);
+    expect(defaulted.upstreamKind).toBe('builtin-echo');
+    expect(defaulted.upstreamOrigin).toBe('self://builtin-echo');
+    expect(() =>
+      mgr.createGate({
+        upstreamKind: 'ftp-invalid' as 'https-api',
+        allowedPaths: ['/*'],
+        readOnly: true,
+        maxCalls: 3,
+        ttlMinutes: 5,
+        requireApproval: false,
+      }),
+    ).toThrow(/Invalid upstreamKind/);
   });
 
   it('mints a disposable gate, scrubs hostile echo encodings, enforces path/method/quota, and revokes', async () => {

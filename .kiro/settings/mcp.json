@@ -1,5 +1,19 @@
 {
   "mcpServers": {
+    "cryptgate": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "cryptgate",
+        "mcp"
+      ],
+      "disabled": false,
+      "autoApprove": [
+        "list_items",
+        "scan_secrets",
+        "status"
+      ]
+    },
     "passhold": {
       "command": "npx",
       "args": [

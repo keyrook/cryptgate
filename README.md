@@ -2,6 +2,7 @@
 
 **Live app:** https://cryptgate.keyrook-labs.workers.dev  
 **Demo video (2:13):** https://youtu.be/PdQWOC0pXuM  
+**Self-host in 1 command:** `npx cryptgate serve` ([npm package](https://www.npmjs.com/package/cryptgate))  
 **License:** [MIT](LICENSE)
 
 CryptGate is a temporary, path-locked HTTP proxy and Streamable HTTP MCP server (`2025-03-26`) for API keys. Instead of putting a raw Stripe, OpenAI, Anthropic, or GitHub key into `.env` for a coding agent, you store the key encrypted on the server (or locally on `127.0.0.1`) and hand out a short-lived proxy URL (`/g/<id>/*`) and matching MCP endpoint (`/g/<id>/mcp`).

@@ -554,10 +554,22 @@ export class LiveGateManager {
   }
 
   createGate(input: CreateLiveGateInput, now = Date.now()): CreatedLiveGateResult {
+    const rawKind = input.upstreamKind ?? 'builtin-echo';
+    if (
+      rawKind !== 'builtin-echo' &&
+      rawKind !== 'builtin-redirect' &&
+      rawKind !== 'https-api'
+    ) {
+      throw new Error(
+        `Invalid upstreamKind "${String(rawKind)}". Use "builtin-echo", "builtin-redirect", or "https-api".`,
+      );
+    }
+    const upstreamKind: GateUpstreamKind = rawKind;
+
     let origin = 'self://builtin-echo';
-    if (input.upstreamKind === 'builtin-redirect') {
+    if (upstreamKind === 'builtin-redirect') {
       origin = 'self://builtin-redirect';
-    } else if (input.upstreamKind === 'https-api') {
+    } else if (upstreamKind === 'https-api') {
       let parsed: URL;
       try {
         parsed = new URL(input.upstreamOrigin || '');
@@ -587,13 +599,13 @@ export class LiveGateManager {
 
     const maxCalls = Math.max(1, Math.min(200, Math.floor(input.maxCalls || 10)));
     const ttlMinutes = Math.max(1, Math.min(120, Math.floor(input.ttlMinutes || 15)));
-    const label = input.label?.trim() || (input.upstreamKind === 'https-api' ? origin : input.upstreamKind);
+    const label = input.label?.trim() || (upstreamKind === 'https-api' ? origin : upstreamKind);
 
     // Server-side secret: if user supplied one, hold it strictly server-side;
     // for built-in echo/redirect demonstrations, mint an isolated server-only secret automatically.
     const rawSecret =
       input.secretValue?.trim() ||
-      (input.upstreamKind !== 'https-api'
+      (upstreamKind !== 'https-api'
         ? `cg_live_gate_${id}_+ServerOnly/2026=`
         : '');
 
@@ -617,7 +629,7 @@ export class LiveGateManager {
       id,
       operatorToken,
       label,
-      upstreamKind: input.upstreamKind,
+      upstreamKind,
       upstreamOrigin: origin,
       secret,
       headerName,

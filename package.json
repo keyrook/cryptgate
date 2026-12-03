@@ -1,13 +1,44 @@
 {
   "name": "cryptgate",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
-  "description": "CryptGate — Zero-Secret Security Gate, Kiro Crew App & Live Red-Team Arena powered by Passhold Agents",
+  "description": "Scoped temporary API proxies, Streamable HTTP MCP server, live human approvals, and offline secret scanner for coding agents.",
+  "author": "Keyrook <hi@keyrook.com> (https://keyrook.com)",
   "license": "MIT",
-  "bin": {
-    "cryptgate": "./bin/cryptgate.mjs"
+  "homepage": "https://cryptgate.keyrook-labs.workers.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/keyrook/cryptgate.git"
   },
+  "keywords": [
+    "ai-agents",
+    "mcp",
+    "security",
+    "api-proxy",
+    "secret-scanner",
+    "cloudflare-workers",
+    "kiro",
+    "kiro-crew"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "bin": {
+    "cryptgate": "bin/cryptgate.mjs"
+  },
+  "files": [
+    "bin/cryptgate.mjs",
+    "packages/engine/dist",
+    "web/dist",
+    "ui/dist",
+    "scripts",
+    "app.json",
+    "agents",
+    "skills",
+    "crons",
+    "README.md",
+    "LICENSE"
+  ],
   "workspaces": [
     "packages/*",
     "web",

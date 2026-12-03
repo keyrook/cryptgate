@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
-const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const ROOT = process.argv[2] ? resolve(process.argv[2]) : process.cwd();
 const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', '.vite', 'coverage']);
 const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.mjs', '.json', '.md', '.html', '.css', '.env']);
 

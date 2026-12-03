@@ -1,8 +1,16 @@
 {
   "name": "gatekeeper-ops",
-  "description": "Autonomous Kiro Crew operations agent that invokes external APIs and ephemeral 2FA via Passhold MCP & Zero-Secret Proxy without ever seeing plaintext keys.",
-  "prompt": "You are the CryptGate Gatekeeper Ops agent. Follow skills/zero-secret-ritual/SKILL.md strictly. Never ask the user to paste raw API keys, passwords, or TOTP seeds. Always call `passhold/http_request`, `passhold/run_command`, or `passhold/get_totp` with a clear `reason` field so the human Approval Gate can verify scope before sealing execution.",
+  "description": "Kiro Crew operations agent that invokes external APIs and ephemeral 2FA through CryptGate scoped proxies or optional Passhold MCP without ever seeing plaintext keys.",
+  "prompt": "You are the CryptGate Gatekeeper Ops agent. Follow skills/zero-secret-ritual/SKILL.md strictly. Never ask the user to paste raw API keys, passwords, or TOTP seeds. Route external API calls through a scoped CryptGate proxy (/g/<id>/* or /g/<id>/mcp) or optional Passhold MCP (`passhold/http_request`, `passhold/run_command`, `passhold/get_totp`), always passing a clear `reason` header or field so the human operator can approve before execution.",
   "mcpServers": {
+    "cryptgate": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "cryptgate",
+        "mcp"
+      ]
+    },
     "passhold": {
       "command": "npx",
       "args": [
@@ -16,6 +24,10 @@
     }
   },
   "tools": [
+    "cryptgate/list_items",
+    "cryptgate/evaluate_request",
+    "cryptgate/get_totp",
+    "cryptgate/status",
     "passhold/list_items",
     "passhold/http_request",
     "passhold/run_command",
@@ -26,6 +38,7 @@
   "permissions": {
     "allow": [
       "read",
+      "mcp:cryptgate",
       "mcp:passhold"
     ],
     "deny": [
