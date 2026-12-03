@@ -24,6 +24,18 @@ import { GitHubIcon, MoonIcon, SunIcon } from './components/ProviderIcons.js';
 
 type MainTab = 'live' | 'arena' | 'exorcist' | 'crew';
 type SurfaceTheme = 'paper' | 'ink';
+const THEME_STORAGE_KEY = 'cryptgate.theme.v1';
+
+function readInitialTheme(): SurfaceTheme {
+  if (typeof window === 'undefined') return 'paper';
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'paper' || saved === 'ink') return saved;
+  } catch {
+    // Ignore storage read errors
+  }
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'ink' : 'paper';
+}
 
 function nowTimeLabel(): string {
   return new Date().toISOString().slice(11, 23) + 'Z';
@@ -89,8 +101,9 @@ export function App(): React.ReactElement {
     [],
   );
   const gate = useMemo(() => new ApprovalGate(), []);
-  const [theme, setTheme] = useState<SurfaceTheme>('paper');
+  const [theme, setTheme] = useState<SurfaceTheme>(() => readInitialTheme());
   const [activeTab, setActiveTab] = useState<MainTab>(hasCaseParam ? 'arena' : 'live');
+  const [pendingApprovals, setPendingApprovals] = useState(0);
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(initialQuery.scenarioId);
   const [customUrl, setCustomUrl] = useState<string>(initialQuery.url);
   const [customMethod, setCustomMethod] = useState<HttpMethod>(initialQuery.method);
@@ -116,6 +129,11 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage write errors
+    }
   }, [theme]);
 
   const getKeyHandle = useCallback((): Promise<AuditKeyHandle> => {
@@ -423,6 +441,11 @@ export function App(): React.ReactElement {
               onClick={() => setActiveTab('live')}
             >
               Proxies
+              {pendingApprovals > 0 && (
+                <span className="nav-badge" aria-label={`${pendingApprovals} pending approvals`}>
+                  {pendingApprovals}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -470,12 +493,14 @@ export function App(): React.ReactElement {
       </header>
 
       <main>
-        {activeTab === 'live' && (
+        <div style={{ display: activeTab === 'live' ? undefined : 'none' }}>
           <LiveGateTab
+            isActive={activeTab === 'live'}
+            onPendingCountChange={setPendingApprovals}
             seedPreset={scannerSeed}
             onConsumeSeed={() => setScannerSeed(null)}
           />
-        )}
+        </div>
         {activeTab === 'arena' && (
           <>
             <ArenaTab

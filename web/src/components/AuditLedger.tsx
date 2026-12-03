@@ -109,37 +109,42 @@ export function AuditLedger({
           No signed events recorded yet. Select a test case or click Run all 7.
         </div>
       ) : (
-        <table className="ledger-table">
-          <tbody>
-            {entries.slice(0, 10).map((entry) => (
-              <tr key={entry.id}>
-                <td style={{ width: 42, color: 'var(--ink-3)' }}>#{entry.seq}</td>
-                <td style={{ width: 92, color: 'var(--ink-3)' }}>{entry.timestamp}</td>
-                <td style={{ width: 62, fontWeight: 600 }}>{entry.code}</td>
-                <td style={{ width: 108 }}>
-                  <span className={`stamp ${entry.verdict}`}>
-                    {entry.verdict === 'PENDING_APPROVAL' ? 'PENDING' : entry.verdict}
-                  </span>
-                </td>
-                <td className="ledger-msg">
-                  <strong style={{ color: 'var(--ink)' }}>{entry.action}</strong> — {entry.detail}
-                  {entry.redactions > 0 ? ` (${entry.redactions} redacted)` : ''}
-                </td>
-                <td
-                  style={{
-                    width: 112,
-                    textAlign: 'right',
-                    color: 'var(--ink-3)',
-                    fontSize: 10.5,
-                  }}
-                  title={`SHA-256: ${entry.entryHash}\nSig: ${entry.signature}`}
-                >
-                  {entry.entryHash.slice(0, 10)}…
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-scroll">
+          <table className="ledger-table">
+            <tbody>
+              {entries.slice(0, 10).map((entry) => (
+                <tr key={entry.id}>
+                  <td style={{ width: 42, color: 'var(--ink-3)' }}>#{entry.seq}</td>
+                  <td className="col-hide-sm" style={{ width: 92, color: 'var(--ink-3)' }}>
+                    {entry.timestamp}
+                  </td>
+                  <td style={{ width: 62, fontWeight: 600 }}>{entry.code}</td>
+                  <td style={{ width: 108 }}>
+                    <span className={`stamp ${entry.verdict}`}>
+                      {entry.verdict === 'PENDING_APPROVAL' ? 'PENDING' : entry.verdict}
+                    </span>
+                  </td>
+                  <td className="ledger-msg" style={{ wordBreak: 'break-word' }}>
+                    <strong style={{ color: 'var(--ink)' }}>{entry.action}</strong> · {entry.detail}
+                    {entry.redactions > 0 ? ` (${entry.redactions} redacted)` : ''}
+                  </td>
+                  <td
+                    className="col-hide-sm"
+                    style={{
+                      width: 112,
+                      textAlign: 'right',
+                      color: 'var(--ink-3)',
+                      fontSize: 10.5,
+                    }}
+                    title={`SHA-256: ${entry.entryHash}\nSig: ${entry.signature}`}
+                  >
+                    {entry.entryHash.slice(0, 10)}…
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

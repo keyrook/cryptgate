@@ -49,9 +49,10 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       allowedPaths: '/v1/messages',
       headerName: 'x-api-key',
       headerPrefix: '',
+      staticHeaders: { 'anthropic-version': '2023-06-01' },
       readOnly: false,
       requireApproval: true,
-      note: `Pre-filled from ${finding.kind} (line ${finding.line}) using x-api-key header injection.`,
+      note: `Pre-filled from ${finding.kind} (line ${finding.line}) using x-api-key + anthropic-version headers.`,
     };
   }
   if (haystack.includes('openai')) {
@@ -75,6 +76,10 @@ function findingToLiveGateSeed(finding: SecretFinding): LiveGateSeed {
       allowedPaths: '/repos/*, /user',
       headerName: 'Authorization',
       headerPrefix: 'Bearer ',
+      staticHeaders: {
+        'X-GitHub-Api-Version': '2022-11-28',
+        Accept: 'application/vnd.github+json',
+      },
       readOnly: true,
       requireApproval: true,
       note: `Pre-filled from ${finding.kind} (line ${finding.line}) into a read-only GitHub API proxy.`,

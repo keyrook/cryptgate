@@ -42,6 +42,7 @@ Usage:
     --server <url>                        Target server (default: https://cryptgate.keyrook-labs.workers.dev)
     --json                                Print raw JSON output
   cryptgate watch <id> --token <op>       Watch live traffic and approve/deny paused calls in terminal
+  cryptgate extend <id> --token <op>      Extend proxy TTL by --minutes <n> (default: 15)
   cryptgate pause <id> --token <op>       Temporarily pause a proxy (returns HTTP 423)
   cryptgate resume <id> --token <op>      Resume a paused proxy
   cryptgate revoke <id> --token <op>      Revoke a proxy and delete its stored key
@@ -78,6 +79,7 @@ const CREATE_PRESETS = {
     upstreamOrigin: 'https://api.anthropic.com',
     headerName: 'x-api-key',
     headerPrefix: '',
+    staticHeaders: { 'anthropic-version': '2023-06-01' },
     allowedPaths: ['/v1/messages'],
     readOnly: false,
     requireApproval: true,
@@ -100,6 +102,10 @@ const CREATE_PRESETS = {
     upstreamOrigin: 'https://api.github.com',
     headerName: 'Authorization',
     headerPrefix: 'Bearer ',
+    staticHeaders: {
+      'X-GitHub-Api-Version': '2022-11-28',
+      Accept: 'application/vnd.github+json',
+    },
     allowedPaths: ['/repos/*', '/user'],
     readOnly: true,
     requireApproval: true,
@@ -186,6 +192,7 @@ if (cmd === 'create') {
     secretValue,
     headerName: headerArg ?? preset?.headerName ?? 'Authorization',
     headerPrefix: prefixArg ?? preset?.headerPrefix ?? 'Bearer ',
+    staticHeaders: preset?.staticHeaders,
     allowedPaths,
     readOnly: writeMode ? false : preset?.readOnly ?? true,
     maxCalls: maxCallsArg ? Number(maxCallsArg) || 10 : preset?.maxCalls ?? 10,
@@ -285,6 +292,36 @@ if (cmd === 'revoke') {
   process.exit(0);
 }
 
+if (cmd === 'extend') {
+  const gateId = args.find((a) => !a.startsWith('--'));
+  const token = getFlagValue(args, '--token') || process.env.CRYPTGATE_OPERATOR_TOKEN;
+  const minutes = Number(getFlagValue(args, '--minutes') || '15') || 15;
+  const serverBase = (
+    getFlagValue(args, '--server') || 'https://cryptgate.keyrook-labs.workers.dev'
+  ).replace(/\/+$/, '');
+  if (!gateId || !token) {
+    console.error('[cryptgate] Usage: cryptgate extend <gateId> [--minutes 15] --token <operatorToken> [--server <url>]');
+    process.exit(2);
+  }
+  const res = await fetch(`${serverBase}/api/gates/${encodeURIComponent(gateId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CryptGate-Operator-Token': token,
+    },
+    body: JSON.stringify({ extendMinutes: minutes }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.error(`[cryptgate] Extend failed (HTTP ${res.status}): ${data.error || JSON.stringify(data)}`);
+    process.exit(1);
+  }
+  console.log(
+    `[cryptgate] Extended ${gateId} by +${minutes}m (now expires ${new Date(data.expiresAt).toISOString()}).`,
+  );
+  process.exit(0);
+}
+
 if (cmd === 'pause' || cmd === 'resume') {
   const gateId = args.find((a) => !a.startsWith('--'));
   const token = getFlagValue(args, '--token') || process.env.CRYPTGATE_OPERATOR_TOKEN;
@@ -375,8 +412,11 @@ if (cmd === 'watch') {
 
       // Prompt interactively for any pending approval ticket
       for (const ticket of snap.pendingApprovals || []) {
+        const secsLeft = ticket.expiresAt
+          ? Math.max(0, Math.ceil((ticket.expiresAt - Date.now()) / 1000))
+          : 45;
         console.log('');
-        console.log(`=== Approval required (${ticket.ticketId}) ===`);
+        console.log(`=== Approval required (${ticket.ticketId} · ${secsLeft}s left) ===`);
         console.log(`  Request: ${ticket.method} ${ticket.path}`);
         console.log(`  Reason:  ${ticket.reason}`);
         console.log(`  Caller:  ${ticket.clientAgent}`);
@@ -557,6 +597,11 @@ if (cmd === 'serve') {
           requireApproval:
             typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
           maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
+          extendMinutes: typeof patch.extendMinutes === 'number' ? patch.extendMinutes : undefined,
+          staticHeaders:
+            patch.staticHeaders && typeof patch.staticHeaders === 'object' && !Array.isArray(patch.staticHeaders)
+              ? patch.staticHeaders
+              : undefined,
           clearSessionApproval:
             typeof patch.clearSessionApproval === 'boolean'
               ? patch.clearSessionApproval

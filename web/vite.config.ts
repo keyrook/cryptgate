@@ -179,6 +179,11 @@ function cryptGateServerMiddleware(): Connect.NextHandleFunction {
           requireApproval:
             typeof patch.requireApproval === 'boolean' ? patch.requireApproval : undefined,
           maxCalls: typeof patch.maxCalls === 'number' ? patch.maxCalls : undefined,
+          extendMinutes: typeof patch.extendMinutes === 'number' ? patch.extendMinutes : undefined,
+          staticHeaders:
+            patch.staticHeaders && typeof patch.staticHeaders === 'object' && !Array.isArray(patch.staticHeaders)
+              ? (patch.staticHeaders as Record<string, string>)
+              : undefined,
           clearSessionApproval:
             typeof patch.clearSessionApproval === 'boolean'
               ? patch.clearSessionApproval

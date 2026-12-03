@@ -28,6 +28,8 @@ export interface CreateLiveGateInput {
   secretValue?: string;
   headerName?: string;
   headerPrefix?: string;
+  /** Optional fixed upstream headers injected on every proxied call (e.g. anthropic-version). */
+  staticHeaders?: Record<string, string>;
   allowedPaths: string[];
   readOnly: boolean;
   maxCalls: number;
@@ -38,12 +40,15 @@ export interface CreateLiveGateInput {
 export interface LiveGateTrafficEvent {
   id: string;
   timestamp: string;
+  transport?: 'HTTP' | 'MCP';
   method: HttpMethod;
   path: string;
   verdict: GateVerdict;
   httpStatus: number;
   reasonCode: string;
   latencyMs: number;
+  clientAgent?: string;
+  requestBodyPreview?: string;
   strippedHeaders: string[];
   totalRedactions: number;
   scrubMatches: ScrubMatch[];
@@ -57,6 +62,7 @@ export interface PendingLiveApproval {
   method: HttpMethod;
   path: string;
   createdAt: number;
+  expiresAt: number;
   reason: string;
   clientAgent: string;
   bodyPreview?: string;
@@ -68,6 +74,8 @@ export interface UpdateLiveGatePolicyInput {
   readOnly?: boolean;
   requireApproval?: boolean;
   maxCalls?: number;
+  extendMinutes?: number;
+  staticHeaders?: Record<string, string>;
   clearSessionApproval?: boolean;
 }
 
@@ -78,6 +86,7 @@ export interface PublicLiveGateSnapshot {
   upstreamOrigin: string;
   hasSecret: boolean;
   headerName: string;
+  staticHeaders: Record<string, string>;
   allowedPaths: string[];
   readOnly: boolean;
   maxCalls: number;
@@ -112,6 +121,7 @@ export interface PersistedLiveGateRecord {
   secret: SecretSpec | null;
   headerName: string;
   headerPrefix: string;
+  staticHeaders?: Record<string, string>;
   allowedPaths: string[];
   readOnly: boolean;
   maxCalls: number;
@@ -149,6 +159,48 @@ interface InternalGateRecord extends PersistedLiveGateRecord {
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const APPROVAL_WAIT_MS = 45_000;
+const FORBIDDEN_STATIC_HEADERS = new Set([
+  'host',
+  'authorization',
+  'cookie',
+  'connection',
+  'keep-alive',
+  'content-length',
+  'transfer-encoding',
+  'upgrade',
+  'accept-encoding',
+  'proxy-authorization',
+]);
+
+function sanitizeStaticHeaders(
+  input: Record<string, string> | undefined,
+  authHeaderName: string,
+): Record<string, string> {
+  if (!input || typeof input !== 'object') return {};
+  const authLower = authHeaderName.trim().toLowerCase();
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(input)) {
+    if (count >= 8) break;
+    const key = rawKey.trim();
+    const val = String(rawVal ?? '').trim();
+    if (!key || !val) continue;
+    if (/[\r\n]/.test(key) || /[\r\n]/.test(val)) continue;
+    if (!/^[A-Za-z0-9-]+$/.test(key)) continue;
+    const lower = key.toLowerCase();
+    if (
+      FORBIDDEN_STATIC_HEADERS.has(lower) ||
+      lower === authLower ||
+      lower.startsWith('x-cryptgate-') ||
+      lower.startsWith('x-passhold-')
+    ) {
+      continue;
+    }
+    out[key] = val.slice(0, 256);
+    count += 1;
+  }
+  return out;
+}
 
 /**
  * Blocks SSRF targets (private RFC1918, loopback, link-local, cloud metadata hosts).
@@ -209,6 +261,7 @@ export interface LiveProxyDispatchRequest {
   rawPathAndQuery: string;
   headers: Record<string, string>;
   body?: string;
+  transport?: 'HTTP' | 'MCP';
 }
 
 export interface LiveProxyDispatchResponse {
@@ -324,6 +377,7 @@ export class LiveGateManager {
     const snapshot: PersistedLiveGateRecord = {
       ...serializable,
       secret: serializable.secret ? { ...serializable.secret } : null,
+      staticHeaders: serializable.staticHeaders ? { ...serializable.staticHeaders } : {},
       allowedPaths: [...serializable.allowedPaths],
       events: [...serializable.events],
       auditEntries: [...serializable.auditEntries],
@@ -430,6 +484,9 @@ export class LiveGateManager {
         }
       : null;
 
+    const headerName = input.headerName?.trim() || 'Authorization';
+    const staticHeaders = sanitizeStaticHeaders(input.staticHeaders, headerName);
+
     const record: InternalGateRecord = {
       id,
       operatorToken,
@@ -437,8 +494,9 @@ export class LiveGateManager {
       upstreamKind: input.upstreamKind,
       upstreamOrigin: origin,
       secret,
-      headerName: input.headerName?.trim() || 'Authorization',
+      headerName,
       headerPrefix: input.headerPrefix ?? 'Bearer ',
+      staticHeaders,
       allowedPaths: paths,
       readOnly: Boolean(input.readOnly),
       maxCalls,
@@ -522,6 +580,7 @@ export class LiveGateManager {
   updateGatePolicy(
     gateId: string,
     patch: UpdateLiveGatePolicyInput,
+    now = Date.now(),
   ): PublicLiveGateSnapshot | null {
     const rec = this.gates.get(gateId);
     if (!rec) return null;
@@ -570,6 +629,25 @@ export class LiveGateManager {
         rec.maxCalls = clamped;
         changes.push(`maxCalls=${clamped}`);
       }
+    }
+
+    if (typeof patch.extendMinutes === 'number' && Number.isFinite(patch.extendMinutes) && patch.extendMinutes > 0) {
+      if (rec.expiresAt <= now) {
+        throw new Error('Cannot extend an expired proxy whose secret has already been purged.');
+      }
+      const addMins = Math.max(1, Math.min(120, Math.floor(patch.extendMinutes)));
+      const maxHorizon = now + 240 * 60_000;
+      const nextExpiry = Math.min(maxHorizon, rec.expiresAt + addMins * 60_000);
+      if (nextExpiry > rec.expiresAt) {
+        rec.expiresAt = nextExpiry;
+        changes.push(`ttl=+${addMins}m`);
+      }
+    }
+
+    if (patch.staticHeaders !== undefined) {
+      const sanitized = sanitizeStaticHeaders(patch.staticHeaders, rec.headerName);
+      rec.staticHeaders = sanitized;
+      changes.push(`staticHeaders=${Object.keys(sanitized).join(',') || 'none'}`);
     }
 
     if (patch.clearSessionApproval && rec.sessionApprovedUntil !== null) {
@@ -708,6 +786,13 @@ export class LiveGateManager {
     const started = Date.now();
     const rec = this.gates.get(gateId);
 
+    const transport: 'HTTP' | 'MCP' = req.transport === 'MCP' ? 'MCP' : 'HTTP';
+    const clientAgent = req.headers['user-agent'] || req.headers['User-Agent'] || 'unknown-client';
+    const requestBodyPreview =
+      req.body && req.body.trim()
+        ? (rec?.secret ? scrubText(req.body, [rec.secret]).text : req.body).trim().slice(0, 360)
+        : undefined;
+
     const makeBlocked = async (
       status: number,
       reasonCode: string,
@@ -727,16 +812,19 @@ export class LiveGateManager {
       const event: LiveGateTrafficEvent = {
         id: randomId('evt'),
         timestamp: new Date().toISOString().slice(11, 23) + 'Z',
+        transport,
         method: req.method,
         path: req.rawPathAndQuery,
         verdict: 'BLOCKED',
         httpStatus: status,
         reasonCode,
         latencyMs: Math.max(1, Date.now() - started),
+        clientAgent,
+        ...(requestBodyPreview ? { requestBodyPreview } : {}),
         strippedHeaders,
         totalRedactions: 0,
         scrubMatches: [],
-        responsePreview: body.slice(0, 360),
+        responsePreview: body.slice(0, 1200),
       };
       if (rec) {
         rec.events = [event, ...rec.events.slice(0, 39)];
@@ -820,31 +908,33 @@ export class LiveGateManager {
       return await makeBlocked(403, bounds.reasonCode, bounds.detail);
     }
 
-    // Strip hostile headers BEFORE approval/dispatch
+    // Strip hostile headers BEFORE approval/dispatch (also strip any client header colliding with injected secret header)
     const { clean, stripped } = stripHostileClientHeaders(req.headers);
+    if (rec.secret) {
+      const secretHeaderLower = rec.headerName.toLowerCase();
+      for (const k of Object.keys(clean)) {
+        if (k.toLowerCase() === secretHeaderLower) {
+          delete clean[k];
+          stripped.push(k);
+        }
+      }
+    }
 
     // Real blocking Human-in-the-Loop approval wait (skipped while 15m session approval is active)
     const sessionCleared = Boolean(rec.sessionApprovedUntil && rec.sessionApprovedUntil > now);
     if (rec.requireApproval && !sessionCleared) {
       const ticketId = randomId('tkt');
+      const createdAt = Date.now();
       const info: PendingLiveApproval = {
         ticketId,
         gateId: rec.id,
         method: req.method,
         path: `${bounds.canonicalPath}${rawQuery}`,
-        createdAt: Date.now(),
+        createdAt,
+        expiresAt: createdAt + this.approvalTimeoutMs,
         reason: req.headers['x-cryptgate-reason'] || req.headers['X-CryptGate-Reason'] || 'External agent / curl call',
-        clientAgent: req.headers['user-agent'] || req.headers['User-Agent'] || 'unknown-client',
-        ...(req.body && req.body.trim()
-          ? {
-              bodyPreview: (rec.secret
-                ? scrubText(req.body, [rec.secret]).text
-                : req.body
-              )
-                .trim()
-                .slice(0, 240),
-            }
-          : {}),
+        clientAgent,
+        ...(requestBodyPreview ? { bodyPreview: requestBodyPreview.slice(0, 240) } : {}),
       };
 
       const decision = await new Promise<'approve' | 'deny' | 'timeout'>((resolveDecision) => {
@@ -880,9 +970,11 @@ export class LiveGateManager {
     // Consume quota once authorized
     rec.callsUsed += 1;
 
-    // Build upstream headers with server-held secret injected
+    // Build upstream headers with static provider headers + server-held secret injected
+    const staticHdrs = rec.staticHeaders ?? {};
     const upstreamHeaders: Record<string, string> = {
       ...clean,
+      ...staticHdrs,
       'User-Agent': 'CryptGate-ZeroSecret-Proxy/1.0',
     };
     if (rec.secret) {
@@ -920,6 +1012,7 @@ export class LiveGateManager {
               method: req.method,
               canonicalPath: bounds.canonicalPath,
               injectedHeader: rec.headerName,
+              staticHeadersApplied: Object.keys(staticHdrs),
               receivedAcceptEncoding: upstreamHeaders['accept-encoding'] ?? null,
               receivedBodyPreview: req.body ? req.body.slice(0, 240) : null,
               serverSecretInjected: Boolean(rec.secret),
@@ -975,17 +1068,20 @@ export class LiveGateManager {
     const event: LiveGateTrafficEvent = {
       id: randomId('evt'),
       timestamp: new Date().toISOString().slice(11, 23) + 'Z',
+      transport,
       method: req.method,
       path: `${bounds.canonicalPath}${rawQuery}`,
       verdict,
       httpStatus: upstreamRes.status,
       reasonCode: totalRedactions > 0 ? 'RESPONSE_SCRUBBED' : 'ZERO_SECRET_DELIVERED',
       latencyMs: Math.max(1, Date.now() - started),
+      clientAgent,
+      ...(requestBodyPreview ? { requestBodyPreview } : {}),
       strippedHeaders: stripped,
       totalRedactions,
       scrubMatches: allMatches,
       scrubbedHeaders: scrubbedH.headers,
-      responsePreview: scrubbedB.text.slice(0, 480),
+      responsePreview: scrubbedB.text.slice(0, 1600),
     };
     rec.events = [event, ...rec.events.slice(0, 39)];
     await this.enqueueSignedAudit(rec, {
@@ -1209,6 +1305,7 @@ export class LiveGateManager {
             rawPathAndQuery: rawPath,
             headers: dispatchHeaders,
             body,
+            transport: 'MCP',
           },
           now,
         );
@@ -1278,6 +1375,7 @@ export class LiveGateManager {
       upstreamOrigin: rec.upstreamOrigin,
       hasSecret: Boolean(rec.secret),
       headerName: rec.headerName,
+      staticHeaders: { ...(rec.staticHeaders ?? {}) },
       allowedPaths: [...rec.allowedPaths],
       readOnly: rec.readOnly,
       maxCalls: rec.maxCalls,

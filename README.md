@@ -14,18 +14,18 @@ Requests are checked against your allowed paths and HTTP methods, optionally pau
 
 ## Architecture
 
-- `packages/engine` (`@cryptgate/engine`): zero-dependency TypeScript core shared across Cloudflare Workers, Node 22, and the browser. Handles host/path allowlists, iterative percent-decoding (`%252e%252e`), SSRF blocking (private IPs, loopback, cloud metadata), redirect blocking (`3xx`), 7-encoding response redaction (raw, Base64, Base64URL, hex, URL-encoded, HTTP Basic), RFC 6238 TOTP, ECDSA P-256 hash-chained audit logs, and offline `.env` secret scanning.
-- `worker/src/index.ts` & `wrangler.jsonc`: Cloudflare Worker with a SQLite-backed Durable Object (`GateCoordinator`). Encrypts stored keys with AES-256-GCM at rest, removes them immediately on revoke or expiry, holds live HTTP and MCP requests open while waiting for approval, requires a one-time 256-bit `operatorToken` for control-plane calls, and persists active proxies and signing keys across hibernation.
-- `web` (`@cryptgate/web`): minimal browser console with 4 tabs (`Proxies`, `Test cases`, `.env scanner`, `Kiro app`).
-- `app.json`, `agents/`, `skills/`, `crons/`, `ui/`: Kiro Crew app package (`gatekeeper-ops` and `secret-exorcist` agents, `zero-secret-ritual` skill, nightly audit cron, and embeddable UI module).
+- `packages/engine` (`@cryptgate/engine`): zero-dependency TypeScript core shared across Cloudflare Workers, Node 22, and the browser. Handles host/path allowlists, iterative percent-decoding (`%252e%252e`), SSRF blocking (private IPs, loopback, cloud metadata), redirect blocking (`3xx`), sanitized static upstream headers (e.g. `anthropic-version`, `X-GitHub-Api-Version`), hot policy updates (`PATCH /api/gates/:id` pause/resume, path/quota/TTL extension), 7-encoding response redaction (raw, Base64, Base64URL, hex, URL-encoded, HTTP Basic), RFC 6238 TOTP, ECDSA P-256 hash-chained audit logs, and offline `.env` secret scanning.
+- `worker/src/index.ts` & `wrangler.jsonc`: Cloudflare Worker with a SQLite-backed Durable Object (`GateCoordinator`). Encrypts stored keys with AES-256-GCM at rest, removes them immediately on revoke or Durable Object alarm expiry, holds live HTTP and MCP requests open while waiting for approval, requires a one-time 256-bit `operatorToken` for control-plane calls, and persists active proxies, policy edits, and signing keys across hibernation.
+- `web` (`@cryptgate/web`): minimal light/dark browser console with 4 tabs (`Proxies`, `Test cases`, `.env scanner`, `Kiro app`), provider presets, approval countdown & keyboard shortcuts (`Y`/`S`/`N`), desktop notifications, filterable request inspector, and offline receipt file verifier.
+- `app.json`, `agents/`, `skills/`, `crons/`, `ui/`: Kiro Crew app package (`gatekeeper-ops` and `secret-exorcist` agents, `zero-secret-ritual` skill, nightly audit cron, and embeddable Light/Dark UI panel with presets, auto-polling approvals, and request logs).
 - `.kiro/`: specs (`specs/cryptgate/`), steering rules (`steering/`), hooks (`hooks/`), MCP config (`settings/mcp.json`), and workspace agents (`agents/` discovered by `kiro-cli agent list`).
-- `bin/cryptgate.mjs`: CLI for self-hosting (`serve`), offline receipt verification (`verify-audit`), scanning (`scan`), and wiring Kiro/Passhold (`wire`, `mcp`, `proxy`).
+- `bin/cryptgate.mjs`: CLI for creating proxies (`create`), live terminal approvals (`watch`), hot controls (`pause`, `resume`, `extend`, `revoke`), self-hosting (`serve`), offline receipt verification (`verify-audit`), scanning (`scan`), and wiring Kiro/Passhold (`wire`, `mcp`, `proxy`).
 
 ## Local development
 
 ```bash
 npm install
-npm test            # 43 Vitest tests (Worker DO, AES-GCM, alarm purge, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
+npm test            # 47 Vitest tests (Worker DO, AES-GCM, alarm purge, PATCH policy/TTL, 413 cap, MCP, SSRF, TOTP, ECDSA, CLI)
 npm run typecheck   # TypeScript check across all workspaces
 npm run scan:self   # Secret scan across the repo
 npm run build       # Build engine, web app, and Kiro Crew UI
@@ -39,6 +39,10 @@ Create a temporary proxy straight from your terminal without pasting secrets int
 ```bash
 node bin/cryptgate.mjs create --preset openai --secret-env OPENAI_API_KEY --ttl 15
 node bin/cryptgate.mjs create --preset echo
+node bin/cryptgate.mjs watch <gateId> --token <operatorToken>
+node bin/cryptgate.mjs extend <gateId> --minutes 15 --token <operatorToken>
+node bin/cryptgate.mjs pause <gateId> --token <operatorToken>
+node bin/cryptgate.mjs resume <gateId> --token <operatorToken>
 node bin/cryptgate.mjs revoke <gateId> --token <operatorToken>
 ```
 

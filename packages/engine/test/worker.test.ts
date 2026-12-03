@@ -678,4 +678,74 @@ describe('Cloudflare Worker + SQLite-backed GateCoordinator Durable Object', () 
     expect(callAfterResume.status).toBe(200);
     expect(await callAfterResume.text()).toContain('ord_1');
   });
+
+  it('persists PATCH extendMinutes + staticHeaders in SQLite and reschedules DO alarm', async () => {
+    const sharedSql = createMockSqliteStorage();
+    const alarms: number[] = [];
+    const doState: DurableObjectStateLike = {
+      storage: {
+        sql: sharedSql,
+        setAlarm: async (t: number | Date) => {
+          alarms.push(typeof t === 'number' ? t : t.getTime());
+        },
+      },
+    };
+    const env = createMockEnv(doState);
+
+    const createRes = await worker.fetch(
+      new Request('https://cryptgate.example/api/gates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          label: 'Extendable DO Proxy',
+          upstreamKind: 'builtin-echo',
+          allowedPaths: ['/v1/*'],
+          readOnly: true,
+          maxCalls: 5,
+          ttlMinutes: 10,
+          requireApproval: false,
+        }),
+      }),
+      env,
+    );
+    const created = (await createRes.json()) as {
+      id: string;
+      operatorToken: string;
+      expiresAt: number;
+    };
+    expect(alarms.length).toBe(1);
+
+    const patchRes = await worker.fetch(
+      new Request(`https://cryptgate.example/api/gates/${created.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': created.operatorToken,
+        },
+        body: JSON.stringify({
+          extendMinutes: 15,
+          staticHeaders: { 'anthropic-version': '2023-06-01' },
+        }),
+      }),
+      env,
+    );
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as {
+      expiresAt: number;
+      staticHeaders: Record<string, string>;
+    };
+    expect(patched.expiresAt).toBe(created.expiresAt + 15 * 60_000);
+    expect(patched.staticHeaders).toEqual({ 'anthropic-version': '2023-06-01' });
+    expect(alarms.length).toBe(2);
+    expect(alarms[1]).toBeGreaterThan(alarms[0]!);
+
+    // Survives cold restart and echoes staticHeadersApplied
+    const envAfterRestart = createMockEnv(doState);
+    const echoRes = await worker.fetch(
+      new Request(`https://cryptgate.example/g/${created.id}/v1/check`, { method: 'GET' }),
+      envAfterRestart,
+    );
+    expect(echoRes.status).toBe(200);
+    expect(await echoRes.text()).toContain('anthropic-version');
+  });
 });

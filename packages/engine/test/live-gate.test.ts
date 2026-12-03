@@ -404,4 +404,94 @@ describe('LiveGateManager — Real Disposable Scoped Proxy & Blocking Approvals'
     mgr.revokeGate(gate.id);
     expect(() => mgr.updateGatePolicy(gate.id, { paused: false })).toThrow('Cannot modify a revoked proxy.');
   });
+
+  it('injects sanitized staticHeaders, strips colliding custom secret headers, tracks transport/body, and extends TTL', async () => {
+    let seenHeaders: Record<string, string> = {};
+    const mgr = new LiveGateManager({
+      approvalTimeoutMs: 5000,
+      fetcher: async (_url, init) => {
+        seenHeaders = init.headers;
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ok: true }),
+        };
+      },
+    });
+
+    const baseNow = 1_750_000_000_000;
+    const gate = mgr.createGate(
+      {
+        label: 'Anthropic Header Proxy',
+        upstreamKind: 'https-api',
+        upstreamOrigin: 'https://api.anthropic.com',
+        secretValue: 'cg_anthropic_server_only_secret_9911',
+        headerName: 'x-api-key',
+        headerPrefix: '',
+        staticHeaders: {
+          'anthropic-version': '2023-06-01',
+          Authorization: 'Bearer forbidden-override',
+          Host: 'evil.example',
+          'x-api-key': 'forged-static',
+          'X-Bad-Crlf': 'foo\r\nbar',
+        },
+        allowedPaths: ['/v1/messages'],
+        readOnly: false,
+        maxCalls: 5,
+        ttlMinutes: 15,
+        requireApproval: true,
+      },
+      baseNow,
+    );
+
+    // Only safe non-colliding static headers survive sanitization
+    expect(gate.staticHeaders).toEqual({ 'anthropic-version': '2023-06-01' });
+
+    // Extend TTL by +15m while active
+    const extended = mgr.updateGatePolicy(gate.id, { extendMinutes: 15 }, baseNow + 60_000);
+    expect(extended?.expiresAt).toBe(gate.expiresAt + 15 * 60_000);
+
+    // Extending an expired proxy fails closed
+    expect(() => mgr.updateGatePolicy(gate.id, { extendMinutes: 15 }, extended!.expiresAt + 1000)).toThrow(
+      /Cannot extend an expired proxy/,
+    );
+
+    // MCP call records pending ticket with expiresAt, strips colliding client X-API-Key, and logs transport='MCP'
+    const pendingMcp = mgr.handleMcpCall(
+      gate.id,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 22,
+        method: 'tools/call',
+        params: {
+          name: 'http_request',
+          arguments: {
+            method: 'POST',
+            path: '/v1/messages',
+            body: { model: 'claude-3-7-sonnet', prompt: 'hello' },
+            reason: 'Test static header injection',
+          },
+        },
+      }),
+      { 'X-API-Key': 'spoofed_client_key', 'User-Agent': 'Kiro-MCP/1.0' },
+      baseNow + 1000,
+    );
+
+    await new Promise((r) => setTimeout(r, 15));
+    const snap = mgr.getSnapshot(gate.id)!;
+    expect(snap.pendingApprovals).toHaveLength(1);
+    expect(snap.pendingApprovals[0]!.expiresAt).toBeGreaterThan(snap.pendingApprovals[0]!.createdAt);
+    mgr.decideApproval(gate.id, snap.pendingApprovals[0]!.ticketId, 'approve');
+
+    const res = await pendingMcp;
+    expect(res.status).toBe(200);
+    expect(seenHeaders['anthropic-version']).toBe('2023-06-01');
+    expect(seenHeaders['x-api-key']).toBe('cg_anthropic_server_only_secret_9911');
+    expect(seenHeaders['X-API-Key']).toBeUndefined();
+
+    const finalSnap = mgr.getSnapshot(gate.id)!;
+    expect(finalSnap.events[0]!.transport).toBe('MCP');
+    expect(finalSnap.events[0]!.strippedHeaders).toContain('X-API-Key');
+    expect(finalSnap.events[0]!.requestBodyPreview).toContain('claude-3-7-sonnet');
+  });
 });

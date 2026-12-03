@@ -76,16 +76,40 @@ export interface LiveGateSeed {
   allowedPaths: string;
   headerName: string;
   headerPrefix: string;
+  staticHeaders?: Record<string, string>;
   readOnly: boolean;
   requireApproval: boolean;
   note: string;
 }
 
 interface LiveGateTabProps {
+  isActive?: boolean;
+  onPendingCountChange?: (count: number) => void;
   onTelemetryChange?: (telemetry: LiveGateTelemetry | null) => void;
   stopAllSignal?: number;
   seedPreset?: LiveGateSeed | null;
   onConsumeSeed?: () => void;
+}
+
+function parseStaticHeadersText(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const colon = trimmed.indexOf(':');
+    if (colon <= 0) continue;
+    const key = trimmed.slice(0, colon).trim();
+    const val = trimmed.slice(colon + 1).trim();
+    if (key && val) out[key] = val;
+  }
+  return out;
+}
+
+function formatStaticHeadersText(headers: Record<string, string> | undefined): string {
+  if (!headers) return '';
+  return Object.entries(headers)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
 }
 
 interface LiveCallOutput {
@@ -196,6 +220,8 @@ function formatResponseBody(raw: string): { text: string; mcpMeta?: string } {
 }
 
 export function LiveGateTab({
+  isActive = true,
+  onPendingCountChange,
   onTelemetryChange,
   stopAllSignal = 0,
   seedPreset = null,
@@ -208,6 +234,7 @@ export function LiveGateTab({
   const [authScheme, setAuthScheme] = useState<'bearer' | 'anthropic' | 'x-api-key' | 'custom'>('bearer');
   const [customHeaderName, setCustomHeaderName] = useState('X-API-Key');
   const [customHeaderPrefix, setCustomHeaderPrefix] = useState('');
+  const [staticHeadersText, setStaticHeadersText] = useState('');
   const [secretValue, setSecretValue] = useState('');
   const [allowedPaths, setAllowedPaths] = useState('/v1/customers/*');
   const [readOnly, setReadOnly] = useState(true);
@@ -231,11 +258,13 @@ export function LiveGateTab({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const notifiedTicketsRef = useRef<Set<string>>(new Set());
+  const receiptFileInputRef = useRef<HTMLInputElement | null>(null);
   const [editingPolicy, setEditingPolicy] = useState(false);
   const [editPaths, setEditPaths] = useState('');
   const [editReadOnly, setEditReadOnly] = useState(true);
   const [editRequireApproval, setEditRequireApproval] = useState(true);
   const [editMaxCalls, setEditMaxCalls] = useState(10);
+  const [editStaticHeadersText, setEditStaticHeadersText] = useState('');
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState<'ALL' | 'BLOCKED' | 'REDACTED' | 'ALLOWED'>('ALL');
@@ -267,40 +296,55 @@ export function LiveGateTab({
         ? customHeaderPrefix
         : '';
 
-  // Keep browser tab title updated whenever a live request is paused awaiting approval
+  const totalPendingApprovals = allGates.reduce(
+    (sum, g) => sum + (g.id === activeGate?.id ? 0 : g.pendingApprovals.length),
+    activeGate?.pendingApprovals.length ?? 0,
+  );
+
+  // Report total pending approvals across all session proxies up to App masthead nav badge
+  useEffect(() => {
+    onPendingCountChange?.(totalPendingApprovals);
+  }, [onPendingCountChange, totalPendingApprovals]);
+
+  // Keep browser tab title updated whenever any session proxy has a request awaiting approval
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const pendingCount = activeGate?.pendingApprovals.length ?? 0;
     document.title =
-      pendingCount > 0
-        ? `(${pendingCount}) Approval required - CryptGate`
+      totalPendingApprovals > 0
+        ? `(${totalPendingApprovals}) Approval required - CryptGate`
         : 'CryptGate - Scoped API Proxy & MCP Server';
     return () => {
       document.title = 'CryptGate - Scoped API Proxy & MCP Server';
     };
-  }, [activeGate?.pendingApprovals.length]);
+  }, [totalPendingApprovals]);
 
-  // Opt-in native Desktop Browser Notification when a live approval arrives
+  // Opt-in native Desktop Browser Notification when a live approval arrives on any session proxy
   useEffect(() => {
-    if (!alertsEnabled || !activeGate || typeof Notification === 'undefined') return;
+    if (!alertsEnabled || typeof Notification === 'undefined') return;
     if (Notification.permission !== 'granted') return;
-    for (const ticket of activeGate.pendingApprovals) {
-      if (notifiedTicketsRef.current.has(ticket.ticketId)) continue;
-      notifiedTicketsRef.current.add(ticket.ticketId);
-      try {
-        const n = new Notification(`CryptGate: ${ticket.method} ${ticket.path}`, {
-          body: `${ticket.reason} · Click to approve or deny`,
-          tag: ticket.ticketId,
-        });
-        n.onclick = () => {
-          window.focus();
-          n.close();
-        };
-      } catch {
-        // Ignore browser notification errors
+    const seen = new Map<string, PublicLiveGateSnapshot>();
+    for (const g of allGates) seen.set(g.id, g);
+    if (activeGate) seen.set(activeGate.id, activeGate);
+    for (const gate of seen.values()) {
+      for (const ticket of gate.pendingApprovals) {
+        if (notifiedTicketsRef.current.has(ticket.ticketId)) continue;
+        notifiedTicketsRef.current.add(ticket.ticketId);
+        try {
+          const n = new Notification(`CryptGate: ${ticket.method} ${ticket.path}`, {
+            body: `${ticket.reason} · Click to approve or deny`,
+            tag: ticket.ticketId,
+          });
+          n.onclick = () => {
+            window.focus();
+            setActiveGate(gate);
+            n.close();
+          };
+        } catch {
+          // Ignore browser notification errors
+        }
       }
     }
-  }, [alertsEnabled, activeGate]);
+  }, [alertsEnabled, activeGate, allGates]);
 
   // Keep left sidebar Session proxies list synced whenever activeGate updates (quota / pause / revoke)
   useEffect(() => {
@@ -392,6 +436,7 @@ export function LiveGateTab({
       setCustomHeaderPrefix(seedPreset.headerPrefix);
     }
     setSeedNote(seedPreset.note);
+    setStaticHeadersText(formatStaticHeadersText(seedPreset.staticHeaders));
     setActiveGate(null);
     setLastCall(null);
     setAgentLog([]);
@@ -435,22 +480,40 @@ export function LiveGateTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stopAllSignal]);
 
-  // Poll active gate every 750ms so external `curl` / MCP calls & blocking approvals appear live!
+  // Poll active gate every 750ms (and all session proxies every ~3s) so external curl/MCP calls & approvals appear live
   useEffect(() => {
-    if (!activeGate || activeGate.revoked) return;
+    if (!activeGate && allGates.length === 0) return;
+    let tickCount = 0;
     const pollId = window.setInterval(() => {
       setNowMs(Date.now());
+      tickCount += 1;
       void (async () => {
         try {
-          const opToken = getOperatorToken(activeGate.id);
-          if (!opToken) return;
-          const res = await fetch(`/api/gates/${activeGate.id}`, {
-            cache: 'no-store',
-            headers: { 'X-CryptGate-Operator-Token': opToken },
-          });
-          if (res.ok) {
-            const snap = (await res.json()) as PublicLiveGateSnapshot;
-            setActiveGate(snap);
+          if (activeGate && !activeGate.revoked) {
+            const opToken = getOperatorToken(activeGate.id);
+            if (opToken) {
+              const res = await fetch(`/api/gates/${activeGate.id}`, {
+                cache: 'no-store',
+                headers: { 'X-CryptGate-Operator-Token': opToken },
+              });
+              if (res.ok) {
+                const snap = (await res.json()) as PublicLiveGateSnapshot;
+                setActiveGate(snap);
+              }
+            }
+          }
+          if (tickCount % 4 === 0 && allGates.length > 1) {
+            const tokensHeader = getAllOperatorTokensHeader();
+            if (tokensHeader) {
+              const listRes = await fetch('/api/gates', {
+                cache: 'no-store',
+                headers: { 'X-CryptGate-Operator-Tokens': tokensHeader },
+              });
+              if (listRes.ok) {
+                const data = (await listRes.json()) as { gates?: PublicLiveGateSnapshot[] };
+                if (data.gates) setAllGates(data.gates);
+              }
+            }
           }
         } catch {
           // Ignore poll errors
@@ -458,7 +521,7 @@ export function LiveGateTab({
       })();
     }, 750);
     return () => window.clearInterval(pollId);
-  }, [activeGate?.id, activeGate?.revoked]);
+  }, [activeGate?.id, activeGate?.revoked, allGates.length]);
 
   const applyPreset = (
     preset: 'echo' | 'github' | 'openai' | 'anthropic' | 'stripe' | 'github-api',
@@ -470,6 +533,7 @@ export function LiveGateTab({
       setLabel('Customer API test proxy');
       setUpstreamKind('builtin-echo');
       setAuthScheme('bearer');
+      setStaticHeadersText('');
       setAllowedPaths('/v1/customers/*');
       setReadOnly(true);
       setMaxCalls(10);
@@ -481,6 +545,7 @@ export function LiveGateTab({
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://registry.npmjs.org');
       setAuthScheme('bearer');
+      setStaticHeadersText('');
       setAllowedPaths('/@keyrook/*');
       setReadOnly(true);
       setMaxCalls(10);
@@ -492,6 +557,7 @@ export function LiveGateTab({
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.openai.com');
       setAuthScheme('bearer');
+      setStaticHeadersText('');
       setAllowedPaths('/v1/models, /v1/responses');
       setReadOnly(false);
       setMaxCalls(20);
@@ -503,6 +569,7 @@ export function LiveGateTab({
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.anthropic.com');
       setAuthScheme('anthropic');
+      setStaticHeadersText('anthropic-version: 2023-06-01');
       setAllowedPaths('/v1/messages');
       setReadOnly(false);
       setMaxCalls(20);
@@ -514,6 +581,7 @@ export function LiveGateTab({
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.stripe.com');
       setAuthScheme('bearer');
+      setStaticHeadersText('');
       setAllowedPaths('/v1/customers/*, /v1/invoices/*');
       setReadOnly(true);
       setMaxCalls(15);
@@ -525,6 +593,7 @@ export function LiveGateTab({
       setUpstreamKind('https-api');
       setUpstreamOrigin('https://api.github.com');
       setAuthScheme('bearer');
+      setStaticHeadersText('X-GitHub-Api-Version: 2022-11-28\nAccept: application/vnd.github+json');
       setAllowedPaths('/repos/*, /user');
       setReadOnly(true);
       setMaxCalls(15);
@@ -540,6 +609,7 @@ export function LiveGateTab({
     secretValue?: string;
     headerName?: string;
     headerPrefix?: string;
+    staticHeaders?: Record<string, string>;
     allowedPaths: string[];
     readOnly: boolean;
     maxCalls: number;
@@ -587,6 +657,7 @@ export function LiveGateTab({
     e?.preventDefault();
     setAgentLog([]);
     setSeedNote(null);
+    const parsedStatic = parseStaticHeadersText(staticHeadersText);
     await mintGateWithConfig({
       label,
       upstreamKind,
@@ -594,6 +665,7 @@ export function LiveGateTab({
       secretValue: secretValue.trim() || undefined,
       headerName: resolvedHeaderName,
       headerPrefix: resolvedHeaderPrefix,
+      staticHeaders: Object.keys(parsedStatic).length > 0 ? parsedStatic : undefined,
       allowedPaths: allowedPaths
         .split(',')
         .map((p) => p.trim())
@@ -834,26 +906,83 @@ export function LiveGateTab({
     }
   };
 
-  const handleDecideApproval = async (
-    ticketId: string,
-    decision: 'approve' | 'approve-session' | 'deny',
-  ) => {
-    if (!activeGate) return;
-    if (decision === 'approve' || decision === 'approve-session') {
-      setApprovalsByGate((prev) => ({ ...prev, [activeGate.id]: (prev[activeGate.id] ?? 0) + 1 }));
-    }
-    const res = await fetch(`/api/gates/${activeGate.id}/approvals/${ticketId}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
-      },
-      body: JSON.stringify({ decision }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { gate?: PublicLiveGateSnapshot };
-      if (data.gate) setActiveGate(data.gate);
-    }
+  const handleDecideApproval = useCallback(
+    async (ticketId: string, decision: 'approve' | 'approve-session' | 'deny') => {
+      if (!activeGate) return;
+      if (decision === 'approve' || decision === 'approve-session') {
+        setApprovalsByGate((prev) => ({ ...prev, [activeGate.id]: (prev[activeGate.id] ?? 0) + 1 }));
+      }
+      const res = await fetch(`/api/gates/${activeGate.id}/approvals/${ticketId}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
+        },
+        body: JSON.stringify({ decision }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { gate?: PublicLiveGateSnapshot };
+        if (data.gate) setActiveGate(data.gate);
+      }
+    },
+    [activeGate],
+  );
+
+  // Keyboard shortcuts (Y = approve once, S = approve 15m, N = deny) while viewing an active approval prompt
+  useEffect(() => {
+    if (!isActive || !activeGate || activeGate.pendingApprovals.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const firstTicket = activeGate.pendingApprovals[0];
+      if (!firstTicket) return;
+      const key = e.key.toLowerCase();
+      if (key === 'y') {
+        e.preventDefault();
+        void handleDecideApproval(firstTicket.ticketId, 'approve');
+      } else if (key === 's') {
+        e.preventDefault();
+        void handleDecideApproval(firstTicket.ticketId, 'approve-session');
+      } else if (key === 'n') {
+        e.preventDefault();
+        void handleDecideApproval(firstTicket.ticketId, 'deny');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isActive, activeGate, handleDecideApproval]);
+
+  const handleVerifyUploadedReceipt = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      void (async () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || '')) as SignedAuditReceipt;
+          const verified = await verifySignedReceipt(parsed);
+          setReceiptCheck({
+            state: verified.valid ? 'ok' : 'error',
+            message: verified.valid
+              ? `FILE VERIFIED (${file.name} · ${parsed.keyId}) · ${verified.reason}`
+              : `TAMPER DETECTED (${file.name}) · ${verified.reason}`,
+          });
+        } catch (err) {
+          setReceiptCheck({
+            state: 'error',
+            message: `Invalid receipt JSON (${file.name}): ${err instanceof Error ? err.message : 'parse error'}`,
+          });
+        }
+      })();
+    };
+    reader.readAsText(file);
   };
 
   const fetchLiveReceipt = async (): Promise<SignedAuditReceipt | null> => {
@@ -1152,6 +1281,56 @@ export function LiveGateTab({
     }
   };
 
+  const handleExtendTtl = async (minutes = 15) => {
+    if (!activeGate || activeGate.revoked) return;
+    setSavingPolicy(true);
+    setPolicyError(null);
+    try {
+      const res = await fetch(`/api/gates/${activeGate.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
+        },
+        body: JSON.stringify({ extendMinutes: minutes }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      setActiveGate((await res.json()) as PublicLiveGateSnapshot);
+    } catch (err) {
+      setPolicyError(err instanceof Error ? err.message : 'Could not extend TTL');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleClearSessionApproval = async () => {
+    if (!activeGate || activeGate.revoked) return;
+    setSavingPolicy(true);
+    setPolicyError(null);
+    try {
+      const res = await fetch(`/api/gates/${activeGate.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CryptGate-Operator-Token': getOperatorToken(activeGate.id),
+        },
+        body: JSON.stringify({ clearSessionApproval: true }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      setActiveGate((await res.json()) as PublicLiveGateSnapshot);
+    } catch (err) {
+      setPolicyError(err instanceof Error ? err.message : 'Could not clear session approval');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
   const handleOpenPolicyEditor = () => {
     if (!activeGate) return;
     if (editingPolicy) {
@@ -1163,6 +1342,7 @@ export function LiveGateTab({
     setEditReadOnly(activeGate.readOnly);
     setEditRequireApproval(activeGate.requireApproval);
     setEditMaxCalls(activeGate.maxCalls);
+    setEditStaticHeadersText(formatStaticHeadersText(activeGate.staticHeaders));
     setPolicyError(null);
     setEditingPolicy(true);
   };
@@ -1188,6 +1368,7 @@ export function LiveGateTab({
           readOnly: editReadOnly,
           requireApproval: editRequireApproval,
           maxCalls: editMaxCalls,
+          staticHeaders: parseStaticHeadersText(editStaticHeadersText),
         }),
       });
       if (!res.ok) {
@@ -1441,6 +1622,21 @@ export function LiveGateTab({
                 </div>
               )}
 
+              <div>
+                <label className="field-label" htmlFor="gate-static-headers">
+                  Extra upstream headers (optional, Name: Value per line)
+                </label>
+                <textarea
+                  id="gate-static-headers"
+                  className="text-input"
+                  rows={2}
+                  style={{ fontSize: 11.5, resize: 'vertical' }}
+                  value={staticHeadersText}
+                  onChange={(e) => setStaticHeadersText(e.target.value)}
+                  placeholder="anthropic-version: 2023-06-01"
+                />
+              </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
                   <label className="field-label" htmlFor="gate-max">
@@ -1580,9 +1776,15 @@ export function LiveGateTab({
                 >
                   <div className="case-row-top">
                     <span className="case-num">{g.id}</span>
-                    <span className={`stamp ${g.revoked ? 'BLOCKED' : g.paused ? 'PENDING' : 'ALLOWED'}`}>
-                      {g.revoked ? 'revoked' : g.paused ? 'paused' : `${g.callsUsed}/${g.maxCalls}`}
-                    </span>
+                    {g.pendingApprovals.length > 0 ? (
+                      <span className="stamp PENDING">
+                        {g.pendingApprovals.length} pending
+                      </span>
+                    ) : (
+                      <span className={`stamp ${g.revoked ? 'BLOCKED' : g.paused ? 'PENDING' : 'ALLOWED'}`}>
+                        {g.revoked ? 'revoked' : g.paused ? 'paused' : `${g.callsUsed}/${g.maxCalls}`}
+                      </span>
+                    )}
                   </div>
                   <div className="case-title provider-inline" style={{ fontSize: 12.5 }}>
                     {rowProvider && (
@@ -1660,69 +1862,82 @@ export function LiveGateTab({
           <>
             {activeGate.pendingApprovals.length > 0 && (
               <section className="desk-section" style={{ paddingBottom: 14 }}>
-                {activeGate.pendingApprovals.map((ticket) => (
-                  <div key={ticket.ticketId} className="clearance-slip" aria-live="assertive">
-                    <div className="clearance-head">
-                      <span>Approval required</span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
-                        {ticket.ticketId}
-                      </span>
-                    </div>
-                    <div className="clearance-grid">
-                      <div>
-                        <strong>Request:</strong> {ticket.method} {ticket.path}
-                      </div>
-                      <div title={ticket.clientAgent}>
-                        <strong>Caller:</strong> {formatClientAgent(ticket.clientAgent)}
-                      </div>
-                      <div>
-                        <strong>Reason:</strong> {ticket.reason}
-                      </div>
-                      <div>
-                        <strong>State:</strong> Connection held open on server
-                      </div>
-                      {ticket.bodyPreview && (
-                        <div style={{ gridColumn: '1 / -1', marginTop: 4 }}>
-                          <strong>Body preview:</strong>{' '}
-                          <code
-                            style={{
-                              background: 'var(--surface)',
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              border: '1px solid var(--rule)',
-                              wordBreak: 'break-all',
-                            }}
-                          >
-                            {ticket.bodyPreview}
-                          </code>
+                {activeGate.pendingApprovals.map((ticket, ticketIdx) => {
+                  const secsLeft = ticket.expiresAt
+                    ? Math.max(0, Math.ceil((ticket.expiresAt - nowMs) / 1000))
+                    : 45;
+                  return (
+                    <div key={ticket.ticketId} className="clearance-slip" aria-live="assertive">
+                      <div className="clearance-head">
+                        <span>Approval required</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span className={`countdown-pill ${secsLeft <= 10 ? 'urgent' : ''}`}>
+                            {secsLeft}s left
+                          </span>
+                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                            {ticket.ticketId}
+                          </span>
                         </div>
-                      )}
+                      </div>
+                      <div className="clearance-grid">
+                        <div>
+                          <strong>Request:</strong> {ticket.method} {ticket.path}
+                        </div>
+                        <div title={ticket.clientAgent}>
+                          <strong>Caller:</strong> {formatClientAgent(ticket.clientAgent)}
+                        </div>
+                        <div>
+                          <strong>Reason:</strong> {ticket.reason}
+                        </div>
+                        <div>
+                          <strong>State:</strong> Connection held open on server
+                        </div>
+                        {ticket.bodyPreview && (
+                          <div style={{ gridColumn: '1 / -1', marginTop: 4 }}>
+                            <strong>Body preview:</strong>{' '}
+                            <code
+                              style={{
+                                background: 'var(--surface)',
+                                padding: '2px 6px',
+                                borderRadius: 4,
+                                border: '1px solid var(--rule)',
+                                wordBreak: 'break-all',
+                              }}
+                            >
+                              {ticket.bodyPreview}
+                            </code>
+                          </div>
+                        )}
+                      </div>
+                      <div className="clearance-actions">
+                        <button
+                          type="button"
+                          className="act act-approve"
+                          onClick={() => void handleDecideApproval(ticket.ticketId, 'approve')}
+                        >
+                          Approve once
+                          {ticketIdx === 0 && <kbd className="kbd-hint kbd-inv">Y</kbd>}
+                        </button>
+                        <button
+                          type="button"
+                          className="act"
+                          onClick={() => void handleDecideApproval(ticket.ticketId, 'approve-session')}
+                        >
+                          Approve 15m
+                          {ticketIdx === 0 && <kbd className="kbd-hint">S</kbd>}
+                        </button>
+                        <button
+                          type="button"
+                          className="act act-danger"
+                          onClick={() => void handleDecideApproval(ticket.ticketId, 'deny')}
+                        >
+                          Deny (403)
+                          {ticketIdx === 0 && <kbd className="kbd-hint">N</kbd>}
+                        </button>
+                      </div>
                     </div>
-                    <div className="clearance-actions">
-                      <button
-                        type="button"
-                        className="act act-approve"
-                        onClick={() => void handleDecideApproval(ticket.ticketId, 'approve')}
-                      >
-                        Approve once
-                      </button>
-                      <button
-                        type="button"
-                        className="act"
-                        onClick={() => void handleDecideApproval(ticket.ticketId, 'approve-session')}
-                      >
-                        Approve 15m
-                      </button>
-                      <button
-                        type="button"
-                        className="act act-danger"
-                        onClick={() => void handleDecideApproval(ticket.ticketId, 'deny')}
-                      >
-                        Deny (403)
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </section>
             )}
 
@@ -1874,7 +2089,9 @@ export function LiveGateTab({
               <div className="spec-strip" style={{ marginTop: 12 }}>
                 <div className="spec-cell">
                   <span className="spec-k">Allowed paths</span>
-                  <span className="spec-v">{activeGate.allowedPaths.join(', ')}</span>
+                  <span className="spec-v" title={activeGate.allowedPaths.join(', ')}>
+                    {activeGate.allowedPaths.join(', ')}
+                  </span>
                 </div>
                 <div className="spec-cell">
                   <span className="spec-k">Quota</span>
@@ -1884,19 +2101,47 @@ export function LiveGateTab({
                 </div>
                 <div className="spec-cell">
                   <span className="spec-k">Expires in</span>
-                  <span className="spec-v">
-                    {activeGate.revoked ? 'revoked' : formatRemaining(activeGate.expiresAt, nowMs)}
+                  <span className="spec-v spec-v-row">
+                    <span>
+                      {activeGate.revoked ? 'revoked' : formatRemaining(activeGate.expiresAt, nowMs)}
+                    </span>
+                    {!activeGate.revoked && activeGate.expiresAt > nowMs && (
+                      <button
+                        type="button"
+                        className="spec-inline-btn"
+                        disabled={savingPolicy}
+                        title="Extend proxy expiry by 15 minutes"
+                        onClick={() => void handleExtendTtl(15)}
+                      >
+                        +15m
+                      </button>
+                    )}
                   </span>
                 </div>
                 <div className="spec-cell">
                   <span className="spec-k">Rules ({activeGate.headerName})</span>
-                  <span className="spec-v">
-                    {activeGate.readOnly ? 'read-only' : 'read-write'} ·{' '}
-                    {activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > nowMs
-                      ? '15m'
-                      : activeGate.requireApproval
-                        ? 'ask'
-                        : 'auto'}
+                  <span className="spec-v spec-v-row">
+                    <span>
+                      {activeGate.readOnly ? 'read-only' : 'read-write'} ·{' '}
+                      {activeGate.sessionApprovedUntil && activeGate.sessionApprovedUntil > nowMs
+                        ? '15m'
+                        : activeGate.requireApproval
+                          ? 'ask'
+                          : 'auto'}
+                    </span>
+                    {!activeGate.revoked &&
+                      activeGate.sessionApprovedUntil &&
+                      activeGate.sessionApprovedUntil > nowMs && (
+                        <button
+                          type="button"
+                          className="spec-inline-btn"
+                          disabled={savingPolicy}
+                          title="Revoke 15m session approval and require manual approval again"
+                          onClick={() => void handleClearSessionApproval()}
+                        >
+                          Reset
+                        </button>
+                      )}
                   </span>
                 </div>
               </div>
@@ -1934,6 +2179,20 @@ export function LiveGateTab({
                         onChange={(e) => setEditMaxCalls(Number(e.target.value) || activeGate.maxCalls)}
                       />
                     </div>
+                  </div>
+                  <div style={{ marginBottom: 10 }}>
+                    <label className="field-label" htmlFor="edit-live-static-headers">
+                      Extra upstream headers (Name: Value per line)
+                    </label>
+                    <textarea
+                      id="edit-live-static-headers"
+                      className="text-input"
+                      rows={2}
+                      style={{ fontSize: 11.5, resize: 'vertical' }}
+                      value={editStaticHeadersText}
+                      onChange={(e) => setEditStaticHeadersText(e.target.value)}
+                      placeholder="anthropic-version: 2023-06-01"
+                    />
                   </div>
                   <div className="policy-editor-footer">
                     <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -2226,6 +2485,17 @@ export function LiveGateTab({
                   )}
                 </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    ref={receiptFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleVerifyUploadedReceipt(f);
+                      e.target.value = '';
+                    }}
+                  />
                   <button
                     type="button"
                     className="act"
@@ -2234,6 +2504,15 @@ export function LiveGateTab({
                     onClick={() => void handleVerifyLiveReceipt()}
                   >
                     Verify receipt
+                  </button>
+                  <button
+                    type="button"
+                    className="act"
+                    style={{ height: 26, fontSize: 12 }}
+                    title="Verify any exported CryptGate receipt JSON file offline in browser"
+                    onClick={() => receiptFileInputRef.current?.click()}
+                  >
+                    Verify JSON file
                   </button>
                   <button
                     type="button"
@@ -2265,90 +2544,128 @@ export function LiveGateTab({
                   No {logFilter.toLowerCase()} requests recorded on this proxy.
                 </div>
               ) : (
-                <table className="ledger-table">
-                  <tbody>
-                    {filteredEvents.slice(0, 16).map((evt) => {
-                      const isSelected = selectedEventId === evt.id;
-                      const formattedPreview = isSelected
-                        ? formatResponseBody(evt.responsePreview)
-                        : null;
-                      return (
-                        <React.Fragment key={evt.id}>
-                          <tr
-                            className={`ledger-row-clickable ${isSelected ? 'selected' : ''}`}
-                            onClick={() => setSelectedEventId(isSelected ? null : evt.id)}
-                          >
-                            <td style={{ width: 92, color: 'var(--ink-3)' }}>{evt.timestamp}</td>
-                            <td style={{ width: 60, fontWeight: 600 }}>{evt.method}</td>
-                            <td style={{ width: 116 }}>
-                              <span className={`stamp ${evt.verdict}`}>
-                                {evt.verdict} · {evt.httpStatus}
-                              </span>
-                            </td>
-                            <td className="ledger-msg">
-                              <code style={{ color: 'var(--ink)' }}>{evt.path}</code> · {evt.reasonCode}
-                              {evt.totalRedactions > 0 ? ` (${evt.totalRedactions} scrubbed)` : ''}
-                            </td>
-                            <td style={{ width: 64, textAlign: 'right', color: 'var(--ink-3)' }}>
-                              {evt.latencyMs}ms
-                            </td>
-                          </tr>
-                          {isSelected && (
-                            <tr className="ledger-detail-row">
-                              <td colSpan={5}>
-                                <div className="inspector-box">
-                                  <div className="inspector-meta">
-                                    <div>
-                                      <span>Event ID</span>
-                                      <code>{evt.id}</code>
-                                    </div>
-                                    <div>
-                                      <span>Reason</span>
-                                      <code>{evt.reasonCode}</code>
-                                    </div>
-                                    <div>
-                                      <span>Stripped headers</span>
-                                      <code>
-                                        {evt.strippedHeaders.length > 0
-                                          ? evt.strippedHeaders.join(', ')
-                                          : 'none'}
-                                      </code>
-                                    </div>
-                                    <div>
-                                      <span>Redactions</span>
-                                      <code>
-                                        {evt.scrubMatches.length > 0
-                                          ? evt.scrubMatches
-                                              .map((m) => `${m.encoding} x${m.count}`)
-                                              .join(', ')
-                                          : '0'}
-                                      </code>
-                                    </div>
-                                  </div>
-                                  {evt.scrubbedHeaders &&
-                                    Object.keys(evt.scrubbedHeaders).length > 0 && (
-                                      <pre className="inspector-pre" style={{ marginBottom: 6 }}>
-                                        {renderBlackoutText(
-                                          Object.entries(evt.scrubbedHeaders)
-                                            .map(([k, v]) => `${k}: ${v}`)
-                                            .join('\n'),
-                                        )}
-                                      </pre>
-                                    )}
-                                  {formattedPreview?.text && (
-                                    <pre className="inspector-pre">
-                                      {renderBlackoutText(formattedPreview.text)}
-                                    </pre>
-                                  )}
-                                </div>
+                <div className="table-scroll">
+                  <table className="ledger-table">
+                    <tbody>
+                      {filteredEvents.slice(0, 16).map((evt) => {
+                        const isSelected = selectedEventId === evt.id;
+                        const formattedPreview = isSelected
+                          ? formatResponseBody(evt.responsePreview)
+                          : null;
+                        const aggregatedRedactions = isSelected
+                          ? Array.from(
+                              evt.scrubMatches.reduce((acc, m) => {
+                                acc.set(m.encoding, (acc.get(m.encoding) ?? 0) + m.count);
+                                return acc;
+                              }, new Map<string, number>()),
+                            )
+                              .map(([enc, count]) => `${enc} x${count}`)
+                              .join(', ')
+                          : '';
+                        return (
+                          <React.Fragment key={evt.id}>
+                            <tr
+                              className={`ledger-row-clickable ${isSelected ? 'selected' : ''}`}
+                              onClick={() => setSelectedEventId(isSelected ? null : evt.id)}
+                            >
+                              <td className="col-hide-sm" style={{ width: 92, color: 'var(--ink-3)' }}>
+                                {evt.timestamp}
+                              </td>
+                              <td style={{ width: 72, fontWeight: 600 }}>
+                                {evt.transport === 'MCP' && (
+                                  <span className="transport-tag">MCP</span>
+                                )}
+                                {evt.method}
+                              </td>
+                              <td style={{ width: 116 }}>
+                                <span className={`stamp ${evt.verdict}`}>
+                                  {evt.verdict} · {evt.httpStatus}
+                                </span>
+                              </td>
+                              <td className="ledger-msg" style={{ wordBreak: 'break-word' }}>
+                                <code style={{ color: 'var(--ink)' }}>{evt.path}</code> · {evt.reasonCode}
+                                {evt.totalRedactions > 0 ? ` (${evt.totalRedactions} scrubbed)` : ''}
+                              </td>
+                              <td
+                                className="col-hide-sm"
+                                style={{ width: 64, textAlign: 'right', color: 'var(--ink-3)' }}
+                              >
+                                {evt.latencyMs}ms
                               </td>
                             </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            {isSelected && (
+                              <tr className="ledger-detail-row">
+                                <td colSpan={5}>
+                                  <div className="inspector-box">
+                                    <div className="inspector-meta">
+                                      <div>
+                                        <span>Event ID</span>
+                                        <code>
+                                          {evt.id} · {evt.transport ?? 'HTTP'}
+                                        </code>
+                                      </div>
+                                      <div>
+                                        <span>Reason</span>
+                                        <code>{evt.reasonCode}</code>
+                                      </div>
+                                      <div>
+                                        <span>Caller</span>
+                                        <code title={evt.clientAgent || ''}>
+                                          {evt.clientAgent ? formatClientAgent(evt.clientAgent) : 'unknown'}
+                                        </code>
+                                      </div>
+                                      <div>
+                                        <span>Stripped headers</span>
+                                        <code>
+                                          {evt.strippedHeaders.length > 0
+                                            ? evt.strippedHeaders.join(', ')
+                                            : 'none'}
+                                        </code>
+                                      </div>
+                                      <div style={{ gridColumn: '1 / -1' }}>
+                                        <span>Redactions</span>
+                                        <code>{aggregatedRedactions || '0'}</code>
+                                      </div>
+                                    </div>
+                                    {evt.requestBodyPreview && (
+                                      <div style={{ marginBottom: 6 }}>
+                                        <div className="inspector-label">Request body</div>
+                                        <pre className="inspector-pre">
+                                          {renderBlackoutText(evt.requestBodyPreview)}
+                                        </pre>
+                                      </div>
+                                    )}
+                                    {evt.scrubbedHeaders &&
+                                      Object.keys(evt.scrubbedHeaders).length > 0 && (
+                                        <div style={{ marginBottom: 6 }}>
+                                          <div className="inspector-label">Response headers</div>
+                                          <pre className="inspector-pre">
+                                            {renderBlackoutText(
+                                              Object.entries(evt.scrubbedHeaders)
+                                                .map(([k, v]) => `${k}: ${v}`)
+                                                .join('\n'),
+                                            )}
+                                          </pre>
+                                        </div>
+                                      )}
+                                    {formattedPreview?.text && (
+                                      <div>
+                                        <div className="inspector-label">Response body</div>
+                                        <pre className="inspector-pre">
+                                          {renderBlackoutText(formattedPreview.text)}
+                                        </pre>
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </section>
           </>
