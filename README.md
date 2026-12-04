@@ -29,6 +29,18 @@ Incoming requests are checked against strict host, path, and HTTP method allowli
 
 CryptGate brings six components together around one zero-dependency TypeScript core (`@cryptgate/engine`, built purely on standard Web APIs `URL`, `TextEncoder`, and `crypto.subtle`) so the same policy engine, 8-encoding redactor, RFC 6238 TOTP generator, and ECDSA P-256 audit chain run on Cloudflare Workers, Node 22, and the browser:
 
+```mermaid
+flowchart LR
+    Agent["Coding Agent / CLI / MCP Client (zero raw .env keys)"] -->|"/g/:id/* or /g/:id/mcp"| Edge["Cloudflare Worker + SQLite Durable Object"]
+    Edge --> Policy["@cryptgate/engine: SSRF, %252e%252e, Method, 3xx"]
+    Policy -->|"Blocked"| Deny["401 / 403 / 410 / 423 / 429 Fail-Closed Verdict"]
+    Policy -->|"Allowed / Hold 45s"| Approve["Human Approval Gate (Y / S / N + 256-bit operatorToken)"]
+    Crew["Kiro Crew App & Side Panel (/apps/cryptgate)"] <-->|"Live control & receipts"| Approve
+    Approve -->|"AES-256-GCM decrypt + inject"| Upstream["Target HTTPS API (OpenAI, Anthropic, Stripe, GitHub)"]
+    Upstream --> Scrub["8-Encoding Redactor + ECDSA P-256 Hash Chain"]
+    Scrub -->|"Scrubbed response + receipt"| Agent
+```
+
 - `packages/engine` (`@cryptgate/engine`): zero-dependency security core covering host/path/method allowlists, iterative `%252e%252e` percent-decoding, SSRF blocking (RFC1918, loopback, cloud metadata) for upstreams and approval webhooks, hard `3xx` redirect blocking, sanitized static upstream headers, hot policy updates (`PATCH /api/gates/:id` for pause/resume, path/method/TTL updates, and live key rotation), 8-encoding response scrubbing (raw, Base64, Base64URL, hex lower/upper, URL-encoded, JSON-escaped, HTTP Basic), RFC 6238 TOTP, ECDSA P-256 hash-chained audit logs, and an offline 14-rule `.env` scanner with SARIF v2.1.0 export.
 - `worker/src/index.ts` & `wrangler.jsonc`: Cloudflare Worker with a SQLite-backed Durable Object (`GateCoordinator`) encrypting secrets and webhook URLs with AES-256-GCM at rest, holding live HTTP/MCP requests open up to 45s for approval, requiring a one-time 256-bit `operatorToken` (`X-CryptGate-Operator-Token`) on all control-plane routes, purging expired ciphertext via DO `alarm()`, and keeping an isolate fallback during free-tier quota spikes.
 - `web` (`@cryptgate/web`): Light/Dark browser console with 4 tabs (`Proxies`, `Test cases`, `.env scanner`, `Kiro app`), 1-click provider presets, copyable client configs (`curl`, Kiro/Cursor `mcp.json`, Claude Code, TypeScript SDK, Python), keyboard approval shortcuts (`Y` / `S` / `N`), live policy editing, filterable Request Inspector, and offline receipt verification.
