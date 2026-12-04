@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Self-audit script invoked by `.kiro/hooks/secret-exorcist-on-save.json`
+ * Self-audit script invoked by `.kiro/hooks/secret-exorcist-on-save.kiro.hook`
  * (`npm run scan:self`) to guarantee zero real secrets are committed in CryptGate.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { join, relative, resolve } from 'node:path';
 
 const ROOT = process.argv[2] ? resolve(process.argv[2]) : process.cwd();
 const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', '.vite', 'coverage']);
-const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.mjs', '.json', '.md', '.html', '.css', '.env']);
+const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.mjs', '.json', '.hook', '.md', '.html', '.css', '.env']);
 
 const REAL_SECRET_PATTERNS = [
   { name: 'Stripe live key', regex: /\bsk_live_[0-9A-Za-z]{16,}\b/g },

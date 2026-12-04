@@ -3,8 +3,8 @@ import { isLoopbackHost } from '@cryptgate/engine';
 import appManifest from '../../../app.json';
 import appRegistry from '../../../app-registry.json';
 import gatekeeperAgent from '../../../.kiro/agents/gatekeeper-ops.json';
-import secretScanHook from '../../../.kiro/hooks/secret-exorcist-on-save.json';
-import invariantTestHook from '../../../.kiro/hooks/invariant-test-gate.json';
+import secretScanHookRaw from '../../../.kiro/hooks/secret-exorcist-on-save.kiro.hook?raw';
+import invariantTestHookRaw from '../../../.kiro/hooks/invariant-test-gate.kiro.hook?raw';
 import { CryptGateCrewPanel } from '../../../ui/src/index.js';
 
 interface CrewBridgeTabProps {
@@ -15,16 +15,16 @@ const MANIFEST_FILES: Record<string, string> = {
   'app.json': JSON.stringify(appManifest, null, 2),
   'app-registry.json': JSON.stringify(appRegistry, null, 2),
   '.kiro/agents/gatekeeper-ops.json': JSON.stringify(gatekeeperAgent, null, 2),
-  '.kiro/hooks/secret-exorcist-on-save.json': JSON.stringify(secretScanHook, null, 2),
-  '.kiro/hooks/invariant-test-gate.json': JSON.stringify(invariantTestHook, null, 2),
+  '.kiro/hooks/secret-exorcist-on-save.kiro.hook': JSON.stringify(JSON.parse(secretScanHookRaw), null, 2),
+  '.kiro/hooks/invariant-test-gate.kiro.hook': JSON.stringify(JSON.parse(invariantTestHookRaw), null, 2),
 };
 
 const MANIFEST_LABELS: Record<string, string> = {
   'app.json': 'app.json',
   'app-registry.json': 'app-registry.json',
   '.kiro/agents/gatekeeper-ops.json': 'gatekeeper-ops.json',
-  '.kiro/hooks/secret-exorcist-on-save.json': 'hook: secret-scan',
-  '.kiro/hooks/invariant-test-gate.json': 'hook: test-gate',
+  '.kiro/hooks/secret-exorcist-on-save.kiro.hook': 'hook: secret-scan',
+  '.kiro/hooks/invariant-test-gate.kiro.hook': 'hook: test-gate',
 };
 
 const LOCAL_COMMANDS = `# Self-host full UI + /g/:id/* + /g/:id/mcp locally in 1 command (zero git clone)

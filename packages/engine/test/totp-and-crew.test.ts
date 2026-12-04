@@ -201,14 +201,14 @@ describe('Kiro Crew App & .kiro/ Workspace Integrity', () => {
       '.kiro/specs/cryptgate/tasks.md',
       '.kiro/steering/security-invariants.md',
       '.kiro/steering/architecture.md',
-      '.kiro/hooks/secret-exorcist-on-save.json',
-      '.kiro/hooks/invariant-test-gate.json',
+      '.kiro/hooks/secret-exorcist-on-save.kiro.hook',
+      '.kiro/hooks/invariant-test-gate.kiro.hook',
       '.kiro/settings/mcp.json',
     ];
     for (const rel of requiredFiles) {
       const full = resolve(REPO_ROOT, rel);
       expect(existsSync(full), `Missing ${rel}`).toBe(true);
-      if (rel.endsWith('.json')) {
+      if (rel.endsWith('.json') || rel.endsWith('.kiro.hook')) {
         expect(() => JSON.parse(readFileSync(full, 'utf8'))).not.toThrow();
       }
     }

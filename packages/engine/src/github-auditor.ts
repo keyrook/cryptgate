@@ -142,7 +142,7 @@ export function auditRepoFiles(
     status: hasKiroHooks ? 'pass' : 'warn',
     detail: hasKiroHooks
       ? 'Workspace .kiro/hooks/ automation present.'
-      : 'Add .kiro/hooks/secret-exorcist-on-save.json to block future accidental commits.',
+      : 'Add .kiro/hooks/secret-exorcist-on-save.kiro.hook to block future accidental commits.',
   });
 
   let score = 100;

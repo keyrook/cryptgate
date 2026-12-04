@@ -53,7 +53,7 @@ flowchart LR
 | :--- | :--- |
 | `.kiro/specs/cryptgate/` | `requirements.md`, `design.md`, and `tasks.md` defining the threat model and invariants before UI/Worker code |
 | `.kiro/steering/` | `security-invariants.md` and `architecture.md` keeping security rules pinned across edits |
-| `.kiro/hooks/` | `secret-exorcist-on-save.json` (`npm run scan:self`) and `invariant-test-gate.json` (`npm test`) |
+| `.kiro/hooks/` | `secret-exorcist-on-save.kiro.hook` (`npm run scan:self`) and `invariant-test-gate.kiro.hook` (`npm test`) |
 | `.kiro/agents/` | `gatekeeper-ops.json` and `secret-exorcist.json` (validated with `kiro-cli agent validate`) |
 | `.kiro/settings/mcp.json` | MCP server configuration for Kiro |
 | `app.json` + `app-registry.json` + `ui/dist/index.mjs` | Spec-compliant Kiro Crew app manifest (prebuilt ESM bundle, light/dark icons, `contributes.panelTabs` chat side panel, `mcpServers`, inline `crons`, agents, and skill) |
