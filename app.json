@@ -1,10 +1,63 @@
 {
   "name": "cryptgate",
-  "version": "1.0.0",
-  "displayName": "CryptGate - Scoped API Proxy",
-  "description": "Scoped temporary API proxies, Streamable HTTP MCP server, live human approvals, and offline secret scanner for Kiro Crew (standalone or paired with @keyrook/passhold-cli).",
+  "version": "1.0.1",
+  "displayName": "CryptGate",
+  "description": "Scoped temporary API proxies, Streamable HTTP MCP endpoints, live human approvals, 8-encoding response redaction, and offline secret scanning for Kiro Crew agents.",
   "author": "Keyrook",
+  "license": "MIT",
+  "minKiroCrewVersion": "0.12.0",
   "homepage": "https://cryptgate.keyrook-labs.workers.dev",
+  "tags": [
+    "security",
+    "mcp",
+    "agents",
+    "proxy",
+    "secrets"
+  ],
+  "highlights": [
+    "Keep real API keys off agent machines with path-locked, method-locked temporary proxies (/g/<id>/* and /g/<id>/mcp)",
+    "Approve or deny live agent HTTP and MCP calls from a Kiro Crew page or chat side-panel tab with a 45s hold",
+    "Strip leaked key copies across 8 encodings on every response and verify tamper-evident ECDSA P-256 audit receipts",
+    "Extend TTL, hot-rotate stored keys, pause (HTTP 423), or revoke (HTTP 410) in one click",
+    "Scan repositories offline with 14 secret rules and export SARIF v2.1.0 or optional Passhold vault references"
+  ],
+  "useCases": [
+    "When delegating an API task to an agent, open CryptGate beside your chat in the Approvals side panel to mint a 15-minute read-only proxy and approve each call without exposing raw .env keys",
+    "When gatekeeper-ops needs to call Stripe, OpenAI, Anthropic, or GitHub, route the request through a scoped CryptGate proxy so path traversal, 3xx redirects, and forbidden methods fail closed",
+    "When cleaning up a repository before committing, run secret-exorcist or the nightly-secret-audit cron to catch exposed credentials and replace them with temporary proxies or vault refs"
+  ],
+  "iconPath": "assets/icon.png",
+  "iconPathDark": "assets/icon-dark.png",
+  "heroImage": "assets/hero.png",
+  "screenshots": [
+    "docs/proxies-console.png",
+    "docs/live-approval.png"
+  ],
+  "links": [
+    {
+      "label": "Live Demo",
+      "url": "https://cryptgate.keyrook-labs.workers.dev"
+    },
+    {
+      "label": "GitHub",
+      "url": "https://github.com/keyrook/cryptgate"
+    },
+    {
+      "label": "npm Package",
+      "url": "https://www.npmjs.com/package/cryptgate"
+    },
+    {
+      "label": "Demo Video",
+      "url": "https://youtu.be/PdQWOC0pXuM"
+    }
+  ],
+  "platform": {
+    "os": [
+      "macos",
+      "linux",
+      "windows"
+    ]
+  },
   "agents": [
     "agents/secret-exorcist.json",
     "agents/gatekeeper-ops.json"
@@ -12,16 +65,49 @@
   "skills": [
     "skills/zero-secret-ritual"
   ],
+  "mcpServers": {
+    "cryptgate": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "cryptgate",
+        "mcp"
+      ]
+    }
+  },
   "crons": [
-    "crons/nightly-secret-audit.json"
+    {
+      "name": "nightly-secret-audit",
+      "cron_expr": "0 2 * * *",
+      "agent": "secret-exorcist",
+      "message": "Run `npx cryptgate scan` across the workspace and summarize any newly detected plaintext credentials or expiring proxies without revealing secret values."
+    }
   ],
   "ui": {
-    "entry": "ui/dist/index.mjs",
+    "entry": "dist/index.mjs",
     "pages": [
       {
         "route": "/apps/cryptgate",
         "label": "CryptGate",
-        "icon": "ShieldAlert"
+        "icon": "Shield",
+        "iconUrl": "icon.svg",
+        "iconInactiveUrl": "icon-inactive.svg"
+      }
+    ],
+    "sidebar": {
+      "section": "Apps",
+      "order": 15
+    }
+  },
+  "contributes": {
+    "panelTabs": [
+      {
+        "id": "approvals",
+        "title": "CryptGate",
+        "menuLabel": "CryptGate Approvals",
+        "menuDescription": "Mint scoped API proxies and approve live agent HTTP or MCP calls beside chat",
+        "icon": "Shield",
+        "entry": "dist/index.mjs"
       }
     ]
   },

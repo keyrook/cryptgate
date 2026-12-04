@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { isLoopbackHost } from '@cryptgate/engine';
 import appManifest from '../../../app.json';
+import appRegistry from '../../../app-registry.json';
 import gatekeeperAgent from '../../../.kiro/agents/gatekeeper-ops.json';
 import secretScanHook from '../../../.kiro/hooks/secret-exorcist-on-save.json';
 import invariantTestHook from '../../../.kiro/hooks/invariant-test-gate.json';
@@ -12,6 +13,7 @@ interface CrewBridgeTabProps {
 
 const MANIFEST_FILES: Record<string, string> = {
   'app.json': JSON.stringify(appManifest, null, 2),
+  'app-registry.json': JSON.stringify(appRegistry, null, 2),
   '.kiro/agents/gatekeeper-ops.json': JSON.stringify(gatekeeperAgent, null, 2),
   '.kiro/hooks/secret-exorcist-on-save.json': JSON.stringify(secretScanHook, null, 2),
   '.kiro/hooks/invariant-test-gate.json': JSON.stringify(invariantTestHook, null, 2),
@@ -19,25 +21,29 @@ const MANIFEST_FILES: Record<string, string> = {
 
 const MANIFEST_LABELS: Record<string, string> = {
   'app.json': 'app.json',
+  'app-registry.json': 'app-registry.json',
   '.kiro/agents/gatekeeper-ops.json': 'gatekeeper-ops.json',
   '.kiro/hooks/secret-exorcist-on-save.json': 'hook: secret-scan',
   '.kiro/hooks/invariant-test-gate.json': 'hook: test-gate',
 };
 
-const LOCAL_COMMANDS = `# Create a scoped proxy (GET/POST only) and approve in terminal
+const LOCAL_COMMANDS = `# Self-host full UI + /g/:id/* + /g/:id/mcp locally in 1 command (zero git clone)
+npx cryptgate serve
+
+# Create a scoped proxy (GET/POST only) and approve in terminal
 npx cryptgate create --preset openai --secret-env OPENAI_API_KEY
-cryptgate watch <gateId> --token <operatorToken>
-cryptgate extend <gateId> --minutes 15 --token <operatorToken>
-cryptgate rotate <gateId> --secret-env OPENAI_API_KEY_NEW --token <operatorToken>
+npx cryptgate watch <gateId> --token <operatorToken>
+npx cryptgate extend <gateId> --minutes 15 --token <operatorToken>
+npx cryptgate rotate <gateId> --secret-env OPENAI_API_KEY_NEW --token <operatorToken>
 
 # Export SARIF report for CI / GitHub Code Scanning
-cryptgate scan .env --sarif > cryptgate.sarif
+npx cryptgate scan .env --sarif > cryptgate.sarif
 
 # Validate Kiro CLI agent config & start local loopback proxy
-kiro-cli agent validate .kiro/agents/gatekeeper-ops.json
+kiro-cli agent validate --path .kiro/agents/gatekeeper-ops.json
 npm run demo:live
 
-# Local Passhold MCP runtime
+# Optional local Passhold MCP runtime
 npm install -g @keyrook/passhold-cli
 passhold mcp --http --port 8765 --expires 8h`;
 

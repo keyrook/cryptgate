@@ -147,14 +147,29 @@ describe('Adversarial Edge-Case & Fail-Closed Invariants', () => {
 });
 
 describe('Kiro Crew App & .kiro/ Workspace Integrity', () => {
-  it('validates root app.json manifest and all referenced agents, skills, and crons', () => {
+  it('validates root app.json manifest, app-registry.json, artwork, and all referenced agents, skills, and crons', () => {
     const manifestPath = resolve(REPO_ROOT, 'app.json');
     expect(existsSync(manifestPath)).toBe(true);
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
     expect(manifest.name).toBe('cryptgate');
     expect(manifest.permissions.network).toBe(true);
-    expect(manifest.ui?.entry).toBe('ui/dist/index.mjs');
+    expect(manifest.permissions.cron).toBe(true);
+    expect(manifest.ui?.entry).toBe('dist/index.mjs');
+    expect(existsSync(resolve(REPO_ROOT, 'ui', manifest.ui.entry))).toBe(true);
+    expect(existsSync(resolve(REPO_ROOT, 'ui', manifest.ui.pages[0].iconUrl))).toBe(true);
+    expect(existsSync(resolve(REPO_ROOT, manifest.iconPath))).toBe(true);
+    expect(existsSync(resolve(REPO_ROOT, manifest.heroImage))).toBe(true);
+    expect(manifest.contributes?.panelTabs?.[0]?.entry).toBe('dist/index.mjs');
+    expect(Array.isArray(manifest.highlights) && manifest.highlights.length >= 3).toBe(true);
+    expect(Array.isArray(manifest.useCases) && manifest.useCases.length >= 3).toBe(true);
+    expect(manifest.mcpServers?.cryptgate?.args).toContain('cryptgate');
+
+    const registryPath = resolve(REPO_ROOT, 'app-registry.json');
+    expect(existsSync(registryPath)).toBe(true);
+    const registry = JSON.parse(readFileSync(registryPath, 'utf8'));
+    expect(registry[0]?.name).toBe('cryptgate');
+
     expect(Array.isArray(manifest.agents)).toBe(true);
     expect(manifest.agents.length).toBeGreaterThanOrEqual(2);
 
@@ -170,11 +185,12 @@ describe('Kiro Crew App & .kiro/ Workspace Integrity', () => {
       expect(existsSync(skillMd), `Missing skill ${skillMd}`).toBe(true);
     }
 
-    for (const relCron of manifest.crons as string[]) {
-      const full = resolve(REPO_ROOT, relCron);
-      expect(existsSync(full), `Missing cron ${relCron}`).toBe(true);
-      const parsed = JSON.parse(readFileSync(full, 'utf8'));
-      expect(typeof parsed.schedule).toBe('string');
+    expect(Array.isArray(manifest.crons) && manifest.crons.length >= 1).toBe(true);
+    for (const cronEntry of manifest.crons as Array<Record<string, unknown>>) {
+      expect(typeof cronEntry.name).toBe('string');
+      expect(typeof cronEntry.cron_expr).toBe('string');
+      expect(typeof cronEntry.agent).toBe('string');
+      expect(typeof cronEntry.message).toBe('string');
     }
   });
 

@@ -1,5 +1,11 @@
 # CryptGate
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![npm](https://img.shields.io/npm/v/cryptgate?style=flat-square&color=1f8a5b)](https://www.npmjs.com/package/cryptgate)
+[![Kiroween 2026](https://img.shields.io/badge/Kiroween-2026-ff8a3d?style=flat-square)](https://kiroween.devpost.com/)
+[![Tests](https://img.shields.io/badge/tests-54%20passing-1f8a5b?style=flat-square)](#local-development)
+[![Kiro Crew App](https://img.shields.io/badge/Kiro%20Crew-App%20Ready-141413?style=flat-square)](#install-in-kiro-crew)
+
 **Live app:** https://cryptgate.keyrook-labs.workers.dev  
 **Demo video (2:13):** https://youtu.be/PdQWOC0pXuM  
 **Self-host in 1 command:** `npx cryptgate serve` ([npm package](https://www.npmjs.com/package/cryptgate))  
@@ -38,7 +44,17 @@ CryptGate brings six components together around one zero-dependency TypeScript c
 | `.kiro/hooks/` | `secret-exorcist-on-save.json` (`npm run scan:self`) and `invariant-test-gate.json` (`npm test`) |
 | `.kiro/agents/` | `gatekeeper-ops.json` and `secret-exorcist.json` (validated with `kiro-cli agent validate`) |
 | `.kiro/settings/mcp.json` | MCP server configuration for Kiro |
-| `app.json` + `ui/dist/index.mjs` | Kiro Crew manifest, agents, `skills/zero-secret-ritual/SKILL.md`, `crons/nightly-secret-audit.json`, and `/apps/cryptgate` UI panel |
+| `app.json` + `app-registry.json` + `ui/dist/index.mjs` | Spec-compliant Kiro Crew app manifest (prebuilt ESM bundle, light/dark icons, `contributes.panelTabs` chat side panel, `mcpServers`, inline `crons`, agents, and skill) |
+
+## Install in Kiro Crew
+
+CryptGate ships a spec-compliant `app.json`, a prebuilt ESM UI bundle committed at `ui/dist/index.mjs` (`ui.entry: "dist/index.mjs"`), light/dark App Store artwork (`assets/icon.png`, `assets/icon-dark.png`, `assets/hero.png`, `ui/icon.svg`), and a root `app-registry.json` for direct installation in [Kiro Crew](https://github.com/kirodotdev/KiroCrew):
+
+- **Full page:** `/apps/cryptgate` (sidebar icon via `ui/icon.svg` and `ui/icon-inactive.svg`)
+- **Chat side-panel tab:** `CryptGate Approvals` (`contributes.panelTabs`) so you can approve or deny live agent HTTP/MCP calls right beside your active chat
+- **Agents, skill, MCP, and cron:** `gatekeeper-ops`, `secret-exorcist`, `skills/zero-secret-ritual`, `npx -y cryptgate mcp`, and `nightly-secret-audit` (`0 2 * * *`)
+- **Install via custom registry:** point Kiro Crew at `https://raw.githubusercontent.com/keyrook/cryptgate/main/app-registry.json` (or install directly from `https://github.com/keyrook/cryptgate`)
+- **Instant browser preview (no Kiro Crew install needed):** open the **Kiro app** tab at https://cryptgate.keyrook-labs.workers.dev
 
 ## Local development
 
