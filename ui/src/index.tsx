@@ -13,6 +13,13 @@ import {
 const DEFAULT_WORKER_URL = 'https://cryptgate.keyrook-labs.workers.dev';
 const LOCAL_SERVER_URL = 'http://127.0.0.1:4173';
 
+// Kiro Crew's dashboard CSP only lets app pages connect to 'self' and loopback origins, so
+// inside Crew the panel talks to a local `npx cryptgate serve` instead of the hosted Worker.
+// The host exposes its shared modules on `window.__kirocrew_modules`.
+function isInKiroCrew(): boolean {
+  return typeof window !== 'undefined' && '__kirocrew_modules' in window;
+}
+
 export interface CryptGateCrewPanelProps {
   initialServerBase?: string;
   initialDarkMode?: boolean;
@@ -150,7 +157,10 @@ export function CryptGateCrewPanel({
         : false,
   );
   const [panelTab, setPanelTab] = useState<'live' | 'invariants'>('live');
-  const [serverBase, setServerBase] = useState(initialServerBase || DEFAULT_WORKER_URL);
+  const [inKiroCrew] = useState(isInKiroCrew);
+  const [serverBase, setServerBase] = useState(
+    () => initialServerBase || (isInKiroCrew() ? LOCAL_SERVER_URL : DEFAULT_WORKER_URL),
+  );
   const [showServerPicker, setShowServerPicker] = useState(!embedded);
 
   useEffect(() => {
@@ -319,7 +329,9 @@ export function CryptGateCrewPanel({
       setLiveStatus(`Created ${snap.id} · MCP ready at ${cleanBase}/g/${snap.id}/mcp`);
     } catch (err) {
       setLiveStatus(
-        `Could not reach ${cleanBase}/api/gates (${err instanceof Error ? err.message : 'offline'}). Run \`cryptgate serve\` or switch to the hosted Worker URL.`,
+        inKiroCrew
+          ? `Could not reach ${cleanBase}/api/gates (${err instanceof Error ? err.message : 'offline'}). Kiro Crew only allows loopback connections: run \`npx cryptgate serve\` in a terminal, then try again.`
+          : `Could not reach ${cleanBase}/api/gates (${err instanceof Error ? err.message : 'offline'}). Run \`npx cryptgate serve\` or switch to the hosted Worker URL.`,
       );
     } finally {
       setBusy(false);
@@ -579,6 +591,12 @@ export function CryptGateCrewPanel({
                 </button>
               )}
             </div>
+          )}
+          {inKiroCrew && (
+            <p style={{ margin: '0 0 10px', fontSize: 12, lineHeight: 1.5, fontFamily: sansFont, color: palette.ink2 }}>
+              Inside Kiro Crew, run <code style={{ fontFamily: monoFont }}>npx cryptgate serve</code> first. The Crew
+              dashboard only allows loopback connections, so the hosted Worker is blocked here.
+            </p>
           )}
 
           <div

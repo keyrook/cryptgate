@@ -1,6 +1,6 @@
 {
   "name": "cryptgate",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "CryptGate",
   "description": "Scoped temporary API proxies, Streamable HTTP MCP endpoints, live human approvals, 8-encoding response redaction, and offline secret scanning for Kiro Crew agents.",
   "author": "Keyrook",

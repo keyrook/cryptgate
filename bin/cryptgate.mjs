@@ -544,9 +544,30 @@ if (cmd === 'serve') {
     return Buffer.concat(chunks).toString('utf8');
   };
 
+  // Kiro Crew's dashboard runs on another loopback port and its CSP only lets app pages
+  // connect to loopback, so the Crew panel talks to this server cross-origin. Allow CORS
+  // on /api/* for loopback origins only; any public website stays blocked by the browser.
+  const LOOPBACK_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)(?::\d{1,5})?$/i;
+
   const server = http.createServer(async (req, res) => {
     const rawUrl = req.url || '/';
     const method = (req.method || 'GET').toUpperCase();
+
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (rawUrl.startsWith('/api/') && LOOPBACK_ORIGIN.test(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      if (method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+          'Access-Control-Allow-Headers':
+            'Content-Type, X-CryptGate-Operator-Token, X-CryptGate-Operator-Tokens',
+          'Access-Control-Max-Age': '600',
+        });
+        res.end();
+        return;
+      }
+    }
 
     if (rawUrl === '/api/health' && method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });

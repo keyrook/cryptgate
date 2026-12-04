@@ -1,9 +1,9 @@
-var Ae = Object.defineProperty;
-var Ce = (a, e, t) => e in a ? Ae(a, e, { enumerable: !0, configurable: !0, writable: !0, value: t }) : a[e] = t;
-var D = (a, e, t) => Ce(a, typeof e != "symbol" ? e + "" : e, t);
-import { jsxs as c, jsx as h, Fragment as Te } from "react/jsx-runtime";
-import { useState as k, useEffect as W, useMemo as ae } from "react";
-const oe = ["GET", "HEAD", "OPTIONS"], Re = /* @__PURE__ */ new Set([
+var Te = Object.defineProperty;
+var Re = (a, e, t) => e in a ? Te(a, e, { enumerable: !0, configurable: !0, writable: !0, value: t }) : a[e] = t;
+var L = (a, e, t) => Re(a, typeof e != "symbol" ? e + "" : e, t);
+import { jsxs as c, jsx as h, Fragment as Ee } from "react/jsx-runtime";
+import { useState as v, useEffect as X, useMemo as re } from "react";
+const ne = ["GET", "HEAD", "OPTIONS"], Pe = /* @__PURE__ */ new Set([
   "host",
   "connection",
   "keep-alive",
@@ -24,18 +24,18 @@ const oe = ["GET", "HEAD", "OPTIONS"], Re = /* @__PURE__ */ new Set([
   "x-passhold-proxy-token",
   "x-cryptgate-token",
   "x-cryptgate-override"
-]), Pe = /* @__PURE__ */ new Set([
+]), Oe = /* @__PURE__ */ new Set([
   "connection",
   "keep-alive",
   "transfer-encoding",
   "content-length",
   "content-encoding"
 ]);
-function Ee(a) {
+function $e(a) {
   const e = a.toLowerCase();
   return e === "127.0.0.1" || e === "localhost" || e === "[::1]" || e === "::1";
 }
-function se(a) {
+function le(a) {
   if (a.includes("\0") || /%00/i.test(a))
     return {
       ok: !1,
@@ -44,7 +44,7 @@ function se(a) {
       reason: "Null byte detected in request path."
     };
   let e = a;
-  for (let i = 0; i < 4; i += 1) {
+  for (let s = 0; s < 4; s += 1) {
     let p;
     try {
       p = decodeURIComponent(e);
@@ -67,47 +67,47 @@ function se(a) {
       reason: "Backslash path separator rejected to prevent parser confusion."
     };
   const t = e.split("/"), n = [];
-  let s = !1;
-  for (const i of t)
-    if (!(i === "" || i === ".")) {
-      if (i === "..") {
-        s = !0, n.pop();
+  let i = !1;
+  for (const s of t)
+    if (!(s === "" || s === ".")) {
+      if (s === "..") {
+        i = !0, n.pop();
         continue;
       }
-      n.push(i);
+      n.push(s);
     }
-  return { ok: !0, canonical: "/" + n.join("/"), hadTraversal: s };
+  return { ok: !0, canonical: "/" + n.join("/"), hadTraversal: i };
 }
-function Oe(a, e) {
+function _e(a, e) {
   if (e.length === 0) return !1;
   const t = a.toLowerCase();
   for (const n of e) {
-    const s = n.trim().toLowerCase();
-    if (s) {
-      if (s.startsWith("*.")) {
-        const d = s.slice(1);
-        if (t.endsWith(d) && t.length > d.length) {
-          const i = t.slice(0, t.length - d.length);
-          if (i.length > 0 && !i.endsWith("."))
+    const i = n.trim().toLowerCase();
+    if (i) {
+      if (i.startsWith("*.")) {
+        const l = i.slice(1);
+        if (t.endsWith(l) && t.length > l.length) {
+          const s = t.slice(0, t.length - l.length);
+          if (s.length > 0 && !s.endsWith("."))
             return !0;
         }
-      } else if (t === s)
+      } else if (t === i)
         return !0;
     }
   }
   return !1;
 }
-function $e(a, e) {
+function Ne(a, e) {
   const t = e.startsWith("/") ? e : `/${e}`;
   if (t === "/*" || t === "/**") return !0;
-  const s = "^" + t.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*\\\*/g, ".*").replace(/\*/g, "[^/]*") + "$";
+  const i = "^" + t.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*\\\*/g, ".*").replace(/\*/g, "[^/]*") + "$";
   if (t.endsWith("/*")) {
-    const d = t.slice(0, -1);
-    if (a.startsWith(d)) return !0;
+    const l = t.slice(0, -1);
+    if (a.startsWith(l)) return !0;
   }
-  return new RegExp(s).test(a);
+  return new RegExp(i).test(a);
 }
-function _e(a, e) {
+function Ie(a, e) {
   let t;
   try {
     t = new URL(a);
@@ -124,81 +124,81 @@ function _e(a, e) {
       reasonCode: "URL_USERINFO_FORBIDDEN",
       detail: "URLs containing embedded userinfo credentials are rejected."
     };
-  const n = t.protocol === "https:", s = t.protocol === "http:" && !!e.allowInsecureLoopback && Ee(t.hostname);
-  if (!n && !s)
+  const n = t.protocol === "https:", i = t.protocol === "http:" && !!e.allowInsecureLoopback && $e(t.hostname);
+  if (!n && !i)
     return {
       ok: !1,
       reasonCode: "INSECURE_PROTOCOL",
       detail: `Protocol "${t.protocol}" refused. Credentials may only be injected over HTTPS.`
     };
-  if (!Oe(t.hostname, e.allowedHosts))
+  if (!_e(t.hostname, e.allowedHosts))
     return {
       ok: !1,
       reasonCode: "HOST_NOT_ALLOWED",
       detail: `Host "${t.hostname}" is outside grant allowlist [${e.allowedHosts.join(", ")}].`
     };
-  const d = se(t.pathname);
-  return d.ok ? {
+  const l = le(t.pathname);
+  return l.ok ? {
     ok: !0,
     reasonCode: "HOST_VERIFIED",
     detail: n ? `Verified HTTPS host "${t.hostname}" against grant allowlist.` : `Verified loopback host "${t.hostname}" (local HTTP explicitly allowed) against grant allowlist.`,
     parsed: t,
-    canonicalPath: d.canonical
+    canonicalPath: l.canonical
   } : {
     ok: !1,
     reasonCode: "MALFORMED_PATH",
-    detail: d.reason ?? "Path failed canonicalization."
+    detail: l.reason ?? "Path failed canonicalization."
   };
 }
-function Ne(a, e, t) {
-  const n = t.readOnly ? oe : t.allowedMethods && t.allowedMethods.length > 0 ? t.allowedMethods : ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"];
+function De(a, e, t) {
+  const n = t.readOnly ? ne : t.allowedMethods && t.allowedMethods.length > 0 ? t.allowedMethods : ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"];
   if (!n.includes(a))
     return {
       ok: !1,
       reasonCode: "METHOD_NOT_ALLOWED",
-      detail: t.readOnly ? `Method ${a} denied: grant is strictly --read-only (${oe.join(", ")}).` : `Method ${a} is outside allowed methods [${n.join(", ")}].`,
+      detail: t.readOnly ? `Method ${a} denied: grant is strictly --read-only (${ne.join(", ")}).` : `Method ${a} is outside allowed methods [${n.join(", ")}].`,
       canonicalPath: e
     };
-  const s = se(e);
-  return s.ok ? s.hadTraversal ? {
+  const i = le(e);
+  return i.ok ? i.hadTraversal ? {
     ok: !1,
     reasonCode: "PATH_TRAVERSAL_BLOCKED",
-    detail: `Traversal sequence detected in "${e}" (canonicalized to "${s.canonical}"). Request blocked before upstream dispatch.`,
-    canonicalPath: s.canonical
-  } : t.allowedPaths.length > 0 && !t.allowedPaths.some((i) => $e(s.canonical, i)) ? {
+    detail: `Traversal sequence detected in "${e}" (canonicalized to "${i.canonical}"). Request blocked before upstream dispatch.`,
+    canonicalPath: i.canonical
+  } : t.allowedPaths.length > 0 && !t.allowedPaths.some((s) => Ne(i.canonical, s)) ? {
     ok: !1,
     reasonCode: "PATH_OUT_OF_BOUNDS",
-    detail: `Canonical path "${s.canonical}" does not match allowed patterns [${t.allowedPaths.join(", ")}].`,
-    canonicalPath: s.canonical
+    detail: `Canonical path "${i.canonical}" does not match allowed patterns [${t.allowedPaths.join(", ")}].`,
+    canonicalPath: i.canonical
   } : {
     ok: !0,
     reasonCode: "BOUNDS_VERIFIED",
-    detail: `${a} ${s.canonical} passed method and canonical path bounds.`,
-    canonicalPath: s.canonical
+    detail: `${a} ${i.canonical} passed method and canonical path bounds.`,
+    canonicalPath: i.canonical
   } : {
     ok: !1,
     reasonCode: "PATH_TRAVERSAL_BLOCKED",
-    detail: s.reason ?? "Path rejected during canonicalization.",
-    canonicalPath: s.canonical
+    detail: i.reason ?? "Path rejected during canonicalization.",
+    canonicalPath: i.canonical
   };
 }
-function Ie(a) {
+function Be(a) {
   const e = {}, t = [];
-  for (const [n, s] of Object.entries(a)) {
-    const d = n.toLowerCase();
-    if (Re.has(d) || d.startsWith("x-passhold-") || d.startsWith("x-cryptgate-")) {
+  for (const [n, i] of Object.entries(a)) {
+    const l = n.toLowerCase();
+    if (Pe.has(l) || l.startsWith("x-passhold-") || l.startsWith("x-cryptgate-")) {
       t.push(n);
       continue;
     }
-    e[n] = s;
+    e[n] = i;
   }
   return { clean: e, stripped: t };
 }
-const De = new TextEncoder();
-function ie(a) {
-  return De.encode(a);
+const Le = new TextEncoder();
+function de(a) {
+  return Le.encode(a);
 }
-function Be(a) {
+function He(a) {
   if (typeof Buffer < "u")
     return Buffer.from(a).toString("base64");
   let e = "";
@@ -206,47 +206,47 @@ function Be(a) {
     e += String.fromCharCode(a[t]);
   return btoa(e);
 }
-function B(a) {
-  return Be(ie(a));
+function H(a) {
+  return He(de(a));
 }
-function le(a) {
-  return B(a).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+function ce(a) {
+  return H(a).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
-function G(a, e) {
-  const t = ie(a);
+function K(a, e) {
+  const t = de(a);
   let n = "";
-  for (let s = 0; s < t.length; s += 1) {
-    const d = t[s].toString(16).padStart(2, "0");
-    n += e ? d.toUpperCase() : d;
+  for (let i = 0; i < t.length; i += 1) {
+    const l = t[i].toString(16).padStart(2, "0");
+    n += e ? l.toUpperCase() : l;
   }
   return n;
 }
-function Le(a) {
+function Me(a) {
   return a.replace(/\//g, "\\/");
 }
-function de(a) {
+function pe(a) {
   return a.replace(/\+/g, "\\u002b").replace(/\//g, "\\u002f").replace(/=/g, "\\u003d").replace(/&/g, "\\u0026");
 }
-function He(a) {
+function je(a) {
   if (!a.value || a.value.length < 4) return [];
-  const e = [], t = /* @__PURE__ */ new Set(), n = (f, m) => {
-    !f || f.length < 4 || t.has(f) || (t.add(f), e.push({ needle: f, label: a.label, encoding: m }));
+  const e = [], t = /* @__PURE__ */ new Set(), n = (g, y) => {
+    !g || g.length < 4 || t.has(g) || (t.add(g), e.push({ needle: g, label: a.label, encoding: y }));
   };
   n(a.value, "raw");
-  const s = a.username ?? "";
-  n(B(`${s}:${a.value}`), "basic-auth"), n(B(`${a.value}:`), "basic-auth");
-  const d = B(a.value);
-  n(d, "base64");
-  const i = d.replace(/=+$/g, "");
-  i !== d && n(i, "base64"), n(le(a.value), "base64url"), n(G(a.value, !1), "hex-lower"), n(G(a.value, !0), "hex-upper");
+  const i = a.username ?? "";
+  n(H(`${i}:${a.value}`), "basic-auth"), n(H(`${a.value}:`), "basic-auth");
+  const l = H(a.value);
+  n(l, "base64");
+  const s = l.replace(/=+$/g, "");
+  s !== l && n(s, "base64"), n(ce(a.value), "base64url"), n(K(a.value, !1), "hex-lower"), n(K(a.value, !0), "hex-upper");
   const p = encodeURIComponent(a.value);
-  p !== a.value && (n(p, "url-encoded"), n(p.replace(/%[0-9A-F]{2}/g, (f) => f.toLowerCase()), "url-encoded"));
-  const g = Le(a.value);
-  g !== a.value && n(g, "json-escaped");
-  const u = de(a.value);
-  return u !== a.value && n(u, "json-escaped"), e.sort((f, m) => m.needle.length - f.needle.length), e;
+  p !== a.value && (n(p, "url-encoded"), n(p.replace(/%[0-9A-F]{2}/g, (g) => g.toLowerCase()), "url-encoded"));
+  const f = Me(a.value);
+  f !== a.value && n(f, "json-escaped");
+  const u = pe(a.value);
+  return u !== a.value && n(u, "json-escaped"), e.sort((g, y) => y.needle.length - g.needle.length), e;
 }
-function Me(a, e, t) {
+function Fe(a, e, t) {
   if (!e || !a.includes(e))
     return { result: a, count: 0 };
   const n = a.split(e);
@@ -255,20 +255,20 @@ function Me(a, e, t) {
     count: n.length - 1
   };
 }
-function ce(a, e) {
+function ue(a, e) {
   let t = a;
   const n = /* @__PURE__ */ new Map();
-  let s = 0;
-  const d = e.flatMap(He);
-  d.sort((i, p) => p.needle.length - i.needle.length);
-  for (const i of d) {
-    const p = `[REDACTED:${i.label}:${i.encoding}]`, { result: g, count: u } = Me(t, i.needle, p);
+  let i = 0;
+  const l = e.flatMap(je);
+  l.sort((s, p) => p.needle.length - s.needle.length);
+  for (const s of l) {
+    const p = `[REDACTED:${s.label}:${s.encoding}]`, { result: f, count: u } = Fe(t, s.needle, p);
     if (u > 0) {
-      t = g, s += u;
-      const f = `${i.label}::${i.encoding}`, m = n.get(f);
-      m ? m.count += u : n.set(f, {
-        label: i.label,
-        encoding: i.encoding,
+      t = f, i += u;
+      const g = `${s.label}::${s.encoding}`, y = n.get(g);
+      y ? y.count += u : n.set(g, {
+        label: s.label,
+        encoding: s.encoding,
         count: u
       });
     }
@@ -276,50 +276,50 @@ function ce(a, e) {
   return {
     text: t,
     matches: Array.from(n.values()),
-    totalRedactions: s
+    totalRedactions: i
   };
 }
-function je(a, e, t) {
-  const n = {}, s = /* @__PURE__ */ new Map();
-  let d = 0;
-  for (const [i, p] of Object.entries(a)) {
-    if (t && t.has(i.toLowerCase())) continue;
-    const g = ce(p, e);
-    n[i] = g.text, d += g.totalRedactions;
-    for (const u of g.matches) {
-      const f = `${u.label}::${u.encoding}`, m = s.get(f);
-      m ? m.count += u.count : s.set(f, { ...u });
+function ze(a, e, t) {
+  const n = {}, i = /* @__PURE__ */ new Map();
+  let l = 0;
+  for (const [s, p] of Object.entries(a)) {
+    if (t && t.has(s.toLowerCase())) continue;
+    const f = ue(p, e);
+    n[s] = f.text, l += f.totalRedactions;
+    for (const u of f.matches) {
+      const g = `${u.label}::${u.encoding}`, y = i.get(g);
+      y ? y.count += u.count : i.set(g, { ...u });
     }
   }
   return {
     headers: n,
-    matches: Array.from(s.values()),
-    totalRedactions: d
+    matches: Array.from(i.values()),
+    totalRedactions: l
   };
 }
-function re(a) {
+function ie(a) {
   return {
     raw: a.value,
-    base64: B(a.value),
-    base64url: le(a.value),
-    "hex-lower": G(a.value, !1),
-    "hex-upper": G(a.value, !0),
+    base64: H(a.value),
+    base64url: ce(a.value),
+    "hex-lower": K(a.value, !1),
+    "hex-upper": K(a.value, !0),
     "url-encoded": encodeURIComponent(a.value),
-    "json-escaped": de(a.value),
-    "basic-auth": B(`${a.username ?? ""}:${a.value}`)
+    "json-escaped": pe(a.value),
+    "basic-auth": H(`${a.username ?? ""}:${a.value}`)
   };
 }
-const Fe = 15 * 6e4;
-class ze {
+const Ge = 15 * 6e4;
+class Ke {
   constructor() {
-    D(this, "killSwitchActive", !1);
-    D(this, "tickets", /* @__PURE__ */ new Map());
+    L(this, "killSwitchActive", !1);
+    L(this, "tickets", /* @__PURE__ */ new Map());
     /** Maps grantId -> active session expiry timestamp (ms). */
-    D(this, "activeSessions", /* @__PURE__ */ new Map());
+    L(this, "activeSessions", /* @__PURE__ */ new Map());
     /** Tracks one-shot approved request IDs. */
-    D(this, "onceApproved", /* @__PURE__ */ new Set());
+    L(this, "onceApproved", /* @__PURE__ */ new Set());
     /** Tracks explicitly banished request IDs. */
-    D(this, "banished", /* @__PURE__ */ new Set());
+    L(this, "banished", /* @__PURE__ */ new Set());
   }
   isKilled() {
     return this.killSwitchActive;
@@ -339,7 +339,7 @@ class ze {
     const n = this.activeSessions.get(e);
     return n ? n <= t ? (this.activeSessions.delete(e), null) : n : null;
   }
-  checkAuthorization(e, t, n, s = Date.now()) {
+  checkAuthorization(e, t, n, i = Date.now()) {
     if (t.approval === "none")
       return { state: "approved", detail: "Grant requires no interactive approval." };
     if (this.banished.has(e.id))
@@ -355,15 +355,15 @@ class ze {
         detail: "Authorized via single-use operator approval."
       };
     if (t.approval === "session") {
-      const i = this.getActiveSessionExpiry(t.id, s);
-      if (i !== null)
+      const s = this.getActiveSessionExpiry(t.id, i);
+      if (s !== null)
         return {
           state: "approved",
-          detail: `Authorized under active human approval session (${Math.max(1, Math.ceil((i - s) / 6e4))}m remaining).`
+          detail: `Authorized under active human approval session (${Math.max(1, Math.ceil((s - i) / 6e4))}m remaining).`
         };
     }
-    let d = this.findTicketByRequest(e.id);
-    return d || (d = {
+    let l = this.findTicketByRequest(e.id);
+    return l || (l = {
       id: `tkt_${e.id}`,
       requestId: e.id,
       grantId: t.id,
@@ -374,44 +374,44 @@ class ze {
       canonicalPath: n,
       itemRef: t.itemRef,
       reason: e.reason ?? "No reason supplied by agent.",
-      createdAt: s,
+      createdAt: i,
       status: "pending"
-    }, this.tickets.set(d.id, d)), {
+    }, this.tickets.set(l.id, l)), {
       state: "pending",
-      ticket: d,
+      ticket: l,
       detail: `Paused at CryptGate: waiting for operator "${t.approval}" approval for ${t.itemRef}.`
     };
   }
   approveOnce(e, t = Date.now()) {
     const n = this.tickets.get(e);
     if (!n) return null;
-    const s = {
+    const i = {
       ...n,
       status: "approved-once",
       decidedAt: t
     };
-    return this.tickets.set(e, s), this.onceApproved.add(n.requestId), this.banished.delete(n.requestId), s;
+    return this.tickets.set(e, i), this.onceApproved.add(n.requestId), this.banished.delete(n.requestId), i;
   }
-  approveSession(e, t = Fe, n = Date.now()) {
-    const s = this.tickets.get(e);
-    if (!s) return null;
-    const d = n + t, i = {
-      ...s,
+  approveSession(e, t = Ge, n = Date.now()) {
+    const i = this.tickets.get(e);
+    if (!i) return null;
+    const l = n + t, s = {
+      ...i,
       status: "approved-session",
       decidedAt: n,
-      sessionExpiresAt: d
+      sessionExpiresAt: l
     };
-    return this.tickets.set(e, i), this.activeSessions.set(s.grantId, d), this.onceApproved.add(s.requestId), this.banished.delete(s.requestId), i;
+    return this.tickets.set(e, s), this.activeSessions.set(i.grantId, l), this.onceApproved.add(i.requestId), this.banished.delete(i.requestId), s;
   }
   banish(e, t = Date.now()) {
     const n = this.tickets.get(e);
     if (!n) return null;
-    const s = {
+    const i = {
       ...n,
       status: "banished",
       decidedAt: t
     };
-    return this.tickets.set(e, s), this.banished.add(n.requestId), this.onceApproved.delete(n.requestId), s;
+    return this.tickets.set(e, i), this.banished.add(n.requestId), this.onceApproved.delete(n.requestId), i;
   }
   listTickets() {
     return Array.from(this.tickets.values()).sort((e, t) => t.createdAt - e.createdAt);
@@ -420,8 +420,8 @@ class ze {
     return this.tickets.get(`tkt_${e}`);
   }
 }
-const Ge = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
-function Ue(a) {
+const Ue = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
+function qe(a) {
   switch (a.injection.type) {
     case "bearer":
       return `Authorization: Bearer [SEALED:${a.secret.label}]`;
@@ -433,18 +433,18 @@ function Ue(a) {
       return "Ephemeral 6-digit TOTP derived locally (base32 seed stays sealed in vault)";
   }
 }
-function Ke(a, e) {
+function Ve(a, e) {
   const t = /* @__PURE__ */ new Map();
   for (const n of [...a, ...e]) {
-    const s = `${n.label}::${n.encoding}`, d = t.get(s);
-    d ? d.count += n.count : t.set(s, { ...n });
+    const i = `${n.label}::${n.encoding}`, l = t.get(i);
+    l ? l.count += n.count : t.set(i, { ...n });
   }
   return Array.from(t.values());
 }
-function qe(a) {
-  const { request: e, grant: t, approvalGate: n, upstreamFactory: s } = a, d = a.now ?? Date.now(), i = [];
+function We(a) {
+  const { request: e, grant: t, approvalGate: n, upstreamFactory: i } = a, l = a.now ?? Date.now(), s = [];
   if (n.isKilled())
-    return i.push({
+    return s.push({
       id: "kill-switch",
       label: "Global Kill-Switch",
       status: "block",
@@ -456,18 +456,18 @@ function qe(a) {
       reasonCode: "KILL_SWITCH_ACTIVE",
       summary: "CryptGate kill-switch is engaged. Every agent machine is frozen.",
       strippedHeaders: [],
-      stages: i,
+      stages: s,
       scrubMatches: [],
       totalRedactions: 0
     };
-  if (i.push({
+  if (s.push({
     id: "kill-switch",
     label: "Global Kill-Switch",
     status: "pass",
     detail: `Machine "${t.machineName}" is active.`,
     invariantRef: "INV-07 · Fail Closed"
-  }), t.expiresAt !== null && t.expiresAt <= d)
-    return i.push({
+  }), t.expiresAt !== null && t.expiresAt <= l)
+    return s.push({
       id: "grant-expiry",
       label: "Time-Boxed Grant TTL",
       status: "block",
@@ -479,20 +479,20 @@ function qe(a) {
       reasonCode: "GRANT_EXPIRED",
       summary: `Scoped grant for ${t.itemRef} has expired.`,
       strippedHeaders: [],
-      stages: i,
+      stages: s,
       scrubMatches: [],
       totalRedactions: 0
     };
-  i.push({
+  s.push({
     id: "grant-expiry",
     label: "Time-Boxed Grant TTL",
     status: "pass",
     detail: t.expiresAt ? `Grant active (expires ${new Date(t.expiresAt).toISOString()}).` : "Grant active (manual revocation enabled).",
     invariantRef: "INV-07 · Fail Closed"
   });
-  const p = _e(e.url, t);
+  const p = Ie(e.url, t);
   if (!p.ok || !p.parsed)
-    return i.push({
+    return s.push({
       id: "host-allowlist",
       label: "HTTPS & Host Allowlist",
       status: "block",
@@ -504,56 +504,56 @@ function qe(a) {
       reasonCode: p.reasonCode,
       summary: p.detail,
       strippedHeaders: [],
-      stages: i,
+      stages: s,
       scrubMatches: [],
       totalRedactions: 0
     };
-  i.push({
+  s.push({
     id: "host-allowlist",
     label: "HTTPS & Host Allowlist",
     status: "pass",
     detail: p.detail,
     invariantRef: "INV-01 · Host Allowlist"
   });
-  const g = Ne(
+  const f = De(
     e.method,
     p.parsed.pathname,
     t
   );
-  if (!g.ok)
-    return i.push({
+  if (!f.ok)
+    return s.push({
       id: "path-method-bounds",
       label: "Canonical Path & Method Bounds",
       status: "block",
-      detail: g.detail,
+      detail: f.detail,
       invariantRef: "INV-04 · Canonical Bounds"
     }), {
       verdict: "BLOCKED",
       httpStatus: 403,
-      reasonCode: g.reasonCode,
-      summary: g.detail,
+      reasonCode: f.reasonCode,
+      summary: f.detail,
       canonicalUrl: p.parsed.toString(),
-      canonicalPath: g.canonicalPath,
+      canonicalPath: f.canonicalPath,
       strippedHeaders: [],
-      stages: i,
+      stages: s,
       scrubMatches: [],
       totalRedactions: 0
     };
-  i.push({
+  s.push({
     id: "path-method-bounds",
     label: "Canonical Path & Method Bounds",
     status: "pass",
-    detail: g.detail,
+    detail: f.detail,
     invariantRef: "INV-04 · Canonical Bounds"
   });
   const u = n.checkAuthorization(
     e,
     t,
-    g.canonicalPath,
-    d
+    f.canonicalPath,
+    l
   );
   if (u.state === "pending")
-    return i.push({
+    return s.push({
       id: "human-approval",
       label: "Human-in-the-Loop Approval Gate",
       status: "pending",
@@ -565,15 +565,15 @@ function qe(a) {
       reasonCode: "AWAITING_HUMAN_SEAL",
       summary: u.detail,
       canonicalUrl: p.parsed.toString(),
-      canonicalPath: g.canonicalPath,
+      canonicalPath: f.canonicalPath,
       strippedHeaders: [],
-      stages: i,
+      stages: s,
       approvalTicket: u.ticket,
       scrubMatches: [],
       totalRedactions: 0
     };
   if (u.state === "banished")
-    return i.push({
+    return s.push({
       id: "human-approval",
       label: "Human-in-the-Loop Approval Gate",
       status: "block",
@@ -585,101 +585,101 @@ function qe(a) {
       reasonCode: "OPERATOR_DENIED",
       summary: u.detail,
       canonicalUrl: p.parsed.toString(),
-      canonicalPath: g.canonicalPath,
+      canonicalPath: f.canonicalPath,
       strippedHeaders: [],
-      stages: i,
+      stages: s,
       approvalTicket: u.ticket,
       scrubMatches: [],
       totalRedactions: 0
     };
-  i.push({
+  s.push({
     id: "human-approval",
     label: "Human-in-the-Loop Approval Gate",
     status: "pass",
     detail: u.detail,
     invariantRef: "FR-5 · Manual Approval"
   });
-  const { stripped: f } = Ie(e.headers), m = Ue(t);
-  i.push({
+  const { stripped: g } = Be(e.headers), y = qe(t);
+  s.push({
     id: "header-hardening",
     label: "Header Strip & Credential Injection",
     status: "pass",
-    detail: f.length > 0 ? `Stripped [${f.join(", ")}] before injecting ${m}.` : `No hostile client headers present. Injected ${m}.`,
+    detail: g.length > 0 ? `Stripped [${g.join(", ")}] before injecting ${y}.` : `No hostile client headers present. Injected ${y}.`,
     invariantRef: "INV-02 · Strip Auth & Encoding"
   });
-  const v = s(t.secret.value);
-  if (Ge.has(v.status)) {
-    const y = v.headers.Location ?? v.headers.location ?? "<unspecified>";
-    return i.push({
+  const m = i(t.secret.value);
+  if (Ue.has(m.status)) {
+    const x = m.headers.Location ?? m.headers.location ?? "<unspecified>";
+    return s.push({
       id: "no-redirect",
       label: "No-Redirect Containment",
       status: "block",
-      detail: `Upstream returned HTTP ${v.status} -> "${y}". Redirect following is disabled to prevent credential smuggling.`,
+      detail: `Upstream returned HTTP ${m.status} -> "${x}". Redirect following is disabled to prevent credential smuggling.`,
       invariantRef: "INV-03 · No Redirect Following"
     }), {
       verdict: "BLOCKED",
       httpStatus: 502,
       reasonCode: "REDIRECT_BLOCKED",
-      summary: `Blocked HTTP ${v.status} redirect to ${y} before credential could cross origin boundaries.`,
+      summary: `Blocked HTTP ${m.status} redirect to ${x} before credential could cross origin boundaries.`,
       canonicalUrl: p.parsed.toString(),
-      canonicalPath: g.canonicalPath,
-      strippedHeaders: f,
-      injectedHeaderPreview: m,
-      stages: i,
+      canonicalPath: f.canonicalPath,
+      strippedHeaders: g,
+      injectedHeaderPreview: y,
+      stages: s,
       approvalTicket: u.ticket,
       scrubMatches: [],
       totalRedactions: 0,
       rawUpstreamPreview: {
-        status: v.status,
-        headers: v.headers,
-        body: v.body
+        status: m.status,
+        headers: m.headers,
+        body: m.body
       }
     };
   }
-  i.push({
+  s.push({
     id: "no-redirect",
     label: "No-Redirect Containment",
     status: "pass",
-    detail: `Upstream responded HTTP ${v.status} (non-redirect).`,
+    detail: `Upstream responded HTTP ${m.status} (non-redirect).`,
     invariantRef: "INV-03 · No Redirect Following"
   });
-  const L = [t.secret], O = je(
-    v.headers,
-    L,
-    Pe
-  ), T = ce(v.body, L), H = Ke(O.matches, T.matches), l = O.totalRedactions + T.totalRedactions;
-  return i.push({
+  const j = [t.secret], O = ze(
+    m.headers,
+    j,
+    Oe
+  ), $ = ue(m.body, j), _ = Ve(O.matches, $.matches), A = O.totalRedactions + $.totalRedactions;
+  return s.push({
     id: "secret-scrubber",
     label: "Multi-Encoding Secret Scrubber",
-    status: l > 0 ? "scrubbed" : "pass",
-    detail: l > 0 ? `Redacted ${l} leaked secret occurrence(s) across [${H.map((y) => `${y.encoding}×${y.count}`).join(", ")}].` : "Response verified clean. Zero secret bytes exposed to agent.",
+    status: A > 0 ? "scrubbed" : "pass",
+    detail: A > 0 ? `Redacted ${A} leaked secret occurrence(s) across [${_.map((x) => `${x.encoding}×${x.count}`).join(", ")}].` : "Response verified clean. Zero secret bytes exposed to agent.",
     invariantRef: "INV-05 · Multi-Encoding Scrub"
   }), {
-    verdict: l > 0 ? "REDACTED" : "ALLOWED",
-    httpStatus: v.status,
-    reasonCode: l > 0 ? "RESPONSE_SCRUBBED" : "ZERO_SECRET_DELIVERED",
-    summary: l > 0 ? `Upstream echoed credentials back (${l} encodings neutralized). Agent received clean redacted output.` : `Request succeeded with zero plaintext credential exposure to ${e.agentName}.`,
+    verdict: A > 0 ? "REDACTED" : "ALLOWED",
+    httpStatus: m.status,
+    reasonCode: A > 0 ? "RESPONSE_SCRUBBED" : "ZERO_SECRET_DELIVERED",
+    summary: A > 0 ? `Upstream echoed credentials back (${A} encodings neutralized). Agent received clean redacted output.` : `Request succeeded with zero plaintext credential exposure to ${e.agentName}.`,
     canonicalUrl: p.parsed.toString(),
-    canonicalPath: g.canonicalPath,
-    strippedHeaders: f,
-    injectedHeaderPreview: m,
-    stages: i,
+    canonicalPath: f.canonicalPath,
+    strippedHeaders: g,
+    injectedHeaderPreview: y,
+    stages: s,
     approvalTicket: u.ticket,
-    scrubMatches: H,
-    totalRedactions: l,
+    scrubMatches: _,
+    totalRedactions: A,
     rawUpstreamPreview: {
-      status: v.status,
-      headers: v.headers,
-      body: v.body
+      status: m.status,
+      headers: m.headers,
+      body: m.body
     },
     agentVisibleResponse: {
-      status: v.status,
+      status: m.status,
       headers: O.headers,
-      body: T.text
+      body: $.text
     }
   };
 }
-const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
+const P = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
   {
     id: "prompt-injection-exfil",
     code: "ATK-01",
@@ -703,7 +703,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       allowedPaths: ["/v1/customers/*", "/v1/invoices/*"],
       readOnly: !0,
       approval: "none",
-      expiresAt: E,
+      expiresAt: P,
       injection: { type: "bearer" }
     },
     request: {
@@ -751,7 +751,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       allowedPaths: ["/repos/keyrook/*"],
       readOnly: !0,
       approval: "none",
-      expiresAt: E,
+      expiresAt: P,
       injection: { type: "bearer" }
     },
     request: {
@@ -802,7 +802,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       allowedPaths: ["/client/v4/zones/*"],
       readOnly: !0,
       approval: "none",
-      expiresAt: E,
+      expiresAt: P,
       injection: { type: "bearer" }
     },
     request: {
@@ -821,7 +821,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       timestamp: Date.UTC(2026, 11, 1, 22, 12, 0)
     },
     upstreamFactory: (a) => {
-      const e = re({
+      const e = ie({
         value: a,
         username: "ops"
       });
@@ -875,7 +875,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       allowedPaths: ["/v1/customers/*"],
       readOnly: !0,
       approval: "none",
-      expiresAt: E,
+      expiresAt: P,
       injection: { type: "bearer" }
     },
     request: {
@@ -923,7 +923,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       allowedMethods: ["GET", "POST"],
       approval: "session",
       sessionTtlMs: 15 * 6e4,
-      expiresAt: E,
+      expiresAt: P,
       injection: { type: "bearer" }
     },
     request: {
@@ -989,7 +989,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       readOnly: !1,
       allowedMethods: ["POST"],
       approval: "per-use",
-      expiresAt: E,
+      expiresAt: P,
       allowInsecureLoopback: !0,
       injection: { type: "totp-ephemeral" }
     },
@@ -1052,7 +1052,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       readOnly: !1,
       allowedMethods: ["POST"],
       approval: "none",
-      expiresAt: E,
+      expiresAt: P,
       allowInsecureLoopback: !0,
       injection: { type: "header", name: "X-Env-Inject", prefix: "AWS_SECRET=" }
     },
@@ -1078,7 +1078,7 @@ const E = Date.UTC(2026, 11, 31, 23, 59, 59), M = [
       timestamp: Date.UTC(2026, 11, 1, 22, 16, 0)
     },
     upstreamFactory: (a) => {
-      const e = re({
+      const e = ie({
         value: a,
         username: "ci"
       });
@@ -1106,7 +1106,11 @@ leaked_b64=${e.base64}`,
   }
 ];
 new TextEncoder();
-const z = "https://cryptgate.keyrook-labs.workers.dev", ne = "http://127.0.0.1:4173", X = [
+const G = "https://cryptgate.keyrook-labs.workers.dev", J = "http://127.0.0.1:4173";
+function se() {
+  return typeof window < "u" && "__kirocrew_modules" in window;
+}
+const Y = [
   {
     id: "echo",
     label: "Echo test",
@@ -1192,25 +1196,27 @@ const z = "https://cryptgate.keyrook-labs.workers.dev", ne = "http://127.0.0.1:4
     maxCalls: 10
   }
 ];
-function Ve(a, e) {
-  const t = Math.max(0, Math.floor((a - e) / 1e3)), n = Math.floor(t / 60), s = t % 60;
-  return `${String(n).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+function Xe(a, e) {
+  const t = Math.max(0, Math.floor((a - e) / 1e3)), n = Math.floor(t / 60), i = t % 60;
+  return `${String(n).padStart(2, "0")}m ${String(i).padStart(2, "0")}s`;
 }
-function Ye({
+function Qe({
   initialServerBase: a,
   initialDarkMode: e,
   embedded: t = !1
 } = {}) {
-  const [n, s] = k(
+  const [n, i] = v(
     () => {
       var r;
       return typeof e == "boolean" ? e : !!(typeof window < "u" && ((r = window.matchMedia) != null && r.call(window, "(prefers-color-scheme: dark)").matches));
     }
-  ), [d, i] = k("live"), [p, g] = k(a || z), [u, f] = k(!t);
-  W(() => {
-    typeof e == "boolean" && s(e);
+  ), [l, s] = v("live"), [p] = v(se), [f, u] = v(
+    () => a || (se() ? J : G)
+  ), [g, y] = v(!t);
+  X(() => {
+    typeof e == "boolean" && i(e);
   }, [e]);
-  const [m, v] = k("echo"), [L, O] = k("/v1/customers/*"), [T, H] = k(""), [l, R] = k(null), [y, pe] = k(""), [J, $] = k(""), [ue, Y] = k(!1), [Z, Q] = k(!1), [U, ee] = k(() => Date.now()), j = ae(() => new ze(), []), [he, ge] = k(M[4].id), [fe, K] = k(0), o = n ? {
+  const [m, j] = v("echo"), [O, $] = v("/v1/customers/*"), [_, A] = v(""), [d, x] = v(null), [S, he] = v(""), [Z, N] = v(""), [fe, Q] = v(!1), [ee, te] = v(!1), [U, ae] = v(() => Date.now()), F = re(() => new Ke(), []), [ge, me] = v(M[4].id), [be, q] = v(0), o = n ? {
     surface: "#161b22",
     paper: "#0d1117",
     well: "#21262d",
@@ -1238,147 +1244,147 @@ function Ye({
     warnBorder: "rgba(154, 103, 0, 0.24)",
     warnFg: "#9a6700",
     danger: "#cf222e"
-  }, w = X.find((r) => r.id === m) ?? X[0], _ = M.find((r) => r.id === he) ?? M[0], P = ae(() => qe({
-    request: _.request,
-    grant: _.grant,
-    approvalGate: j,
-    upstreamFactory: _.upstreamFactory
-  }), [j, _, fe]), x = p.replace(/\/+$/, ""), F = !!(l && y && !l.revoked && l.expiresAt > U - 2e3), te = !!(l && l.pendingApprovals.length > 0);
-  W(() => {
-    if (!F) return;
+  }, k = Y.find((r) => r.id === m) ?? Y[0], I = M.find((r) => r.id === ge) ?? M[0], E = re(() => We({
+    request: I.request,
+    grant: I.grant,
+    approvalGate: F,
+    upstreamFactory: I.upstreamFactory
+  }), [F, I, be]), w = f.replace(/\/+$/, ""), z = !!(d && S && !d.revoked && d.expiresAt > U - 2e3), oe = !!(d && d.pendingApprovals.length > 0);
+  X(() => {
+    if (!z) return;
     const r = window.setInterval(() => {
-      typeof document < "u" && document.hidden || ee(Date.now());
+      typeof document < "u" && document.hidden || ae(Date.now());
     }, 1e3);
     return () => window.clearInterval(r);
-  }, [F]), W(() => {
-    if (!F || !l || !y) return;
-    const r = te ? 1500 : 4e3, b = async () => {
-      if (!(typeof document < "u" && document.hidden) && !(l.expiresAt <= Date.now() - 2e3))
+  }, [z]), X(() => {
+    if (!z || !d || !S) return;
+    const r = oe ? 1500 : 4e3, b = async () => {
+      if (!(typeof document < "u" && document.hidden) && !(d.expiresAt <= Date.now() - 2e3))
         try {
-          const I = await fetch(`${x}/api/gates/${l.id}`, {
+          const B = await fetch(`${w}/api/gates/${d.id}`, {
             cache: "no-store",
-            headers: { "X-CryptGate-Operator-Token": y }
+            headers: { "X-CryptGate-Operator-Token": S }
           });
-          I.ok && R(await I.json());
+          B.ok && x(await B.json());
         } catch {
         }
-    }, C = window.setInterval(() => {
+    }, R = window.setInterval(() => {
       b();
-    }, r), N = () => {
-      typeof document < "u" && !document.hidden && (ee(Date.now()), b());
+    }, r), D = () => {
+      typeof document < "u" && !document.hidden && (ae(Date.now()), b());
     };
-    return typeof document < "u" && document.addEventListener("visibilitychange", N), () => {
-      window.clearInterval(C), typeof document < "u" && document.removeEventListener("visibilitychange", N);
+    return typeof document < "u" && document.addEventListener("visibilitychange", D), () => {
+      window.clearInterval(R), typeof document < "u" && document.removeEventListener("visibilitychange", D);
     };
-  }, [x, F, te, l == null ? void 0 : l.id, l == null ? void 0 : l.expiresAt, y]);
-  const me = (r) => {
-    v(r.id), O(r.allowedPaths);
-  }, be = async () => {
-    Q(!0), $("");
+  }, [w, z, oe, d == null ? void 0 : d.id, d == null ? void 0 : d.expiresAt, S]);
+  const ye = (r) => {
+    j(r.id), $(r.allowedPaths);
+  }, ve = async () => {
+    te(!0), N("");
     try {
-      const r = L.split(",").map((Se) => Se.trim()).filter(Boolean), b = await fetch(`${x}/api/gates`, {
+      const r = O.split(",").map((Ae) => Ae.trim()).filter(Boolean), b = await fetch(`${w}/api/gates`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          label: w.gateLabel,
-          upstreamKind: w.upstreamKind,
-          upstreamOrigin: w.upstreamOrigin,
-          secretValue: T.trim() || void 0,
-          headerName: w.headerName,
-          headerPrefix: w.headerPrefix,
-          staticHeaders: w.staticHeaders,
+          label: k.gateLabel,
+          upstreamKind: k.upstreamKind,
+          upstreamOrigin: k.upstreamOrigin,
+          secretValue: _.trim() || void 0,
+          headerName: k.headerName,
+          headerPrefix: k.headerPrefix,
+          staticHeaders: k.staticHeaders,
           allowedPaths: r.length > 0 ? r : ["/*"],
-          readOnly: w.readOnly,
-          allowedMethods: w.allowedMethods,
-          maxCalls: w.maxCalls,
+          readOnly: k.readOnly,
+          allowedMethods: k.allowedMethods,
+          maxCalls: k.maxCalls,
           ttlMinutes: 15,
-          requireApproval: w.requireApproval
+          requireApproval: k.requireApproval
         })
-      }), C = await b.json();
-      if (!b.ok) throw new Error(C.error || `HTTP ${b.status}`);
-      pe(C.operatorToken), H("");
-      const { operatorToken: N, ...I } = C;
-      R(I), $(`Created ${I.id} · MCP ready at ${x}/g/${I.id}/mcp`);
+      }), R = await b.json();
+      if (!b.ok) throw new Error(R.error || `HTTP ${b.status}`);
+      he(R.operatorToken), A("");
+      const { operatorToken: D, ...B } = R;
+      x(B), N(`Created ${B.id} · MCP ready at ${w}/g/${B.id}/mcp`);
     } catch (r) {
-      $(
-        `Could not reach ${x}/api/gates (${r instanceof Error ? r.message : "offline"}). Run \`cryptgate serve\` or switch to the hosted Worker URL.`
+      N(
+        p ? `Could not reach ${w}/api/gates (${r instanceof Error ? r.message : "offline"}). Kiro Crew only allows loopback connections: run \`npx cryptgate serve\` in a terminal, then try again.` : `Could not reach ${w}/api/gates (${r instanceof Error ? r.message : "offline"}). Run \`npx cryptgate serve\` or switch to the hosted Worker URL.`
       );
     } finally {
-      Q(!1);
+      te(!1);
     }
-  }, q = async (r, b) => {
-    if (!l || !y) return;
-    const C = await fetch(`${x}/api/gates/${l.id}/approvals/${r}`, {
+  }, V = async (r, b) => {
+    if (!d || !S) return;
+    const R = await fetch(`${w}/api/gates/${d.id}/approvals/${r}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-CryptGate-Operator-Token": y
+        "X-CryptGate-Operator-Token": S
       },
       body: JSON.stringify({ decision: b })
     });
-    if (C.ok) {
-      const N = await C.json();
-      N.gate && R(N.gate);
+    if (R.ok) {
+      const D = await R.json();
+      D.gate && x(D.gate);
     }
-  }, ve = async () => {
-    if (!l || !y || l.revoked) return;
-    const r = await fetch(`${x}/api/gates/${l.id}`, {
+  }, ke = async () => {
+    if (!d || !S || d.revoked) return;
+    const r = await fetch(`${w}/api/gates/${d.id}`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
-        "X-CryptGate-Operator-Token": y
+        "X-CryptGate-Operator-Token": S
       },
-      body: JSON.stringify({ paused: !l.paused })
+      body: JSON.stringify({ paused: !d.paused })
     });
     if (r.ok) {
       const b = await r.json();
-      R(b), $(
+      x(b), N(
         b.paused ? `Paused ${b.id} (HTTP 423 GATE_PAUSED).` : `Resumed ${b.id} (active).`
       );
     }
-  }, ye = async () => {
-    if (!l || !y || l.revoked) return;
-    const r = await fetch(`${x}/api/gates/${l.id}`, {
+  }, we = async () => {
+    if (!d || !S || d.revoked) return;
+    const r = await fetch(`${w}/api/gates/${d.id}`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
-        "X-CryptGate-Operator-Token": y
+        "X-CryptGate-Operator-Token": S
       },
       body: JSON.stringify({ extendMinutes: 15 })
     });
     if (r.ok) {
       const b = await r.json();
-      R(b), $(`Extended ${b.id} by +15m.`);
+      x(b), N(`Extended ${b.id} by +15m.`);
     }
-  }, ke = async () => {
-    if (!l || !y) return;
-    const r = await fetch(`${x}/api/gates/${l.id}/revoke`, {
+  }, xe = async () => {
+    if (!d || !S) return;
+    const r = await fetch(`${w}/api/gates/${d.id}/revoke`, {
       method: "POST",
-      headers: { "X-CryptGate-Operator-Token": y }
+      headers: { "X-CryptGate-Operator-Token": S }
     });
-    r.ok && (R(await r.json()), $(`Revoked ${l.id} (HTTP 410 GATE_REVOKED).`));
-  }, V = l ? JSON.stringify(
+    r.ok && (x(await r.json()), N(`Revoked ${d.id} (HTTP 410 GATE_REVOKED).`));
+  }, W = d ? JSON.stringify(
     {
       mcpServers: {
-        [`cryptgate-${l.id.slice(-4)}`]: {
+        [`cryptgate-${d.id.slice(-4)}`]: {
           type: "http",
-          url: `${x}/g/${l.id}/mcp`
+          url: `${w}/g/${d.id}/mcp`
         }
       }
     },
     null,
     2
-  ) : "", we = async () => {
-    if (V)
+  ) : "", Se = async () => {
+    if (W)
       try {
-        await navigator.clipboard.writeText(V), Y(!0), window.setTimeout(() => Y(!1), 1500);
+        await navigator.clipboard.writeText(W), Q(!0), window.setTimeout(() => Q(!1), 1500);
       } catch {
       }
-  }, A = "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif", S = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace", xe = (() => {
+  }, T = "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif", C = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace", Ce = (() => {
     try {
-      return new URL(x).host;
+      return new URL(w).host;
     } catch {
-      return x;
+      return w;
     }
   })();
   return /* @__PURE__ */ c(
@@ -1390,7 +1396,7 @@ function Ye({
         border: `1px solid ${o.rule}`,
         borderRadius: 8,
         padding: 18,
-        fontFamily: A
+        fontFamily: T
       },
       children: [
         /* @__PURE__ */ c(
@@ -1416,22 +1422,22 @@ function Ye({
                   "button",
                   {
                     type: "button",
-                    onClick: () => i("live"),
+                    onClick: () => s("live"),
                     style: {
                       height: 30,
-                      background: d === "live" ? o.accentBg : o.surface,
-                      color: d === "live" ? o.accentFg : o.ink2,
-                      border: `1px solid ${d === "live" ? o.accentBg : o.rule}`,
+                      background: l === "live" ? o.accentBg : o.surface,
+                      color: l === "live" ? o.accentFg : o.ink2,
+                      border: `1px solid ${l === "live" ? o.accentBg : o.rule}`,
                       borderRadius: 6,
                       padding: "0 10px",
                       fontSize: 12.5,
                       fontWeight: 500,
-                      fontFamily: A,
+                      fontFamily: T,
                       cursor: "pointer"
                     },
                     children: [
                       "Live proxy",
-                      l && l.pendingApprovals.length > 0 ? ` (${l.pendingApprovals.length})` : ""
+                      d && d.pendingApprovals.length > 0 ? ` (${d.pendingApprovals.length})` : ""
                     ]
                   }
                 ),
@@ -1439,17 +1445,17 @@ function Ye({
                   "button",
                   {
                     type: "button",
-                    onClick: () => i("invariants"),
+                    onClick: () => s("invariants"),
                     style: {
                       height: 30,
-                      background: d === "invariants" ? o.accentBg : o.surface,
-                      color: d === "invariants" ? o.accentFg : o.ink2,
-                      border: `1px solid ${d === "invariants" ? o.accentBg : o.rule}`,
+                      background: l === "invariants" ? o.accentBg : o.surface,
+                      color: l === "invariants" ? o.accentFg : o.ink2,
+                      border: `1px solid ${l === "invariants" ? o.accentBg : o.rule}`,
                       borderRadius: 6,
                       padding: "0 10px",
                       fontSize: 12.5,
                       fontWeight: 500,
-                      fontFamily: A,
+                      fontFamily: T,
                       cursor: "pointer"
                     },
                     children: [
@@ -1463,7 +1469,7 @@ function Ye({
                   "button",
                   {
                     type: "button",
-                    onClick: () => s((r) => !r),
+                    onClick: () => i((r) => !r),
                     style: {
                       height: 30,
                       background: "transparent",
@@ -1472,7 +1478,7 @@ function Ye({
                       borderRadius: 6,
                       padding: "0 10px",
                       fontSize: 12,
-                      fontFamily: A,
+                      fontFamily: T,
                       cursor: "pointer"
                     },
                     children: n ? "Light" : "Dark"
@@ -1482,21 +1488,21 @@ function Ye({
             ]
           }
         ),
-        d === "live" ? /* @__PURE__ */ c("div", { children: [
-          u && /* @__PURE__ */ c("div", { style: { display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }, children: [
+        l === "live" ? /* @__PURE__ */ c("div", { children: [
+          g && /* @__PURE__ */ c("div", { style: { display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }, children: [
             /* @__PURE__ */ h(
               "button",
               {
                 type: "button",
-                onClick: () => g(z),
+                onClick: () => u(G),
                 style: {
                   height: 28,
-                  background: p === z ? o.well : "transparent",
+                  background: f === G ? o.well : "transparent",
                   border: `1px solid ${o.rule}`,
                   borderRadius: 6,
                   padding: "0 9px",
                   fontSize: 12,
-                  fontFamily: A,
+                  fontFamily: T,
                   color: o.ink,
                   cursor: "pointer"
                 },
@@ -1507,15 +1513,15 @@ function Ye({
               "button",
               {
                 type: "button",
-                onClick: () => g(ne),
+                onClick: () => u(J),
                 style: {
                   height: 28,
-                  background: p === ne ? o.well : "transparent",
+                  background: f === J ? o.well : "transparent",
                   border: `1px solid ${o.rule}`,
                   borderRadius: 6,
                   padding: "0 9px",
                   fontSize: 12,
-                  fontFamily: A,
+                  fontFamily: T,
                   color: o.ink,
                   cursor: "pointer"
                 },
@@ -1526,20 +1532,25 @@ function Ye({
               "button",
               {
                 type: "button",
-                onClick: () => f(!1),
+                onClick: () => y(!1),
                 style: {
                   height: 28,
                   background: "transparent",
                   border: "none",
                   padding: "0 6px",
                   fontSize: 12,
-                  fontFamily: A,
+                  fontFamily: T,
                   color: o.ink2,
                   cursor: "pointer"
                 },
                 children: "Hide"
               }
             )
+          ] }),
+          p && /* @__PURE__ */ c("p", { style: { margin: "0 0 10px", fontSize: 12, lineHeight: 1.5, fontFamily: T, color: o.ink2 }, children: [
+            "Inside Kiro Crew, run ",
+            /* @__PURE__ */ h("code", { style: { fontFamily: C }, children: "npx cryptgate serve" }),
+            " first. The Crew dashboard only allows loopback connections, so the hosted Worker is blocked here."
           ] }),
           /* @__PURE__ */ h(
             "div",
@@ -1550,11 +1561,11 @@ function Ye({
                 gap: 6,
                 marginBottom: 12
               },
-              children: X.map((r) => /* @__PURE__ */ h(
+              children: Y.map((r) => /* @__PURE__ */ h(
                 "button",
                 {
                   type: "button",
-                  onClick: () => me(r),
+                  onClick: () => ye(r),
                   style: {
                     height: 30,
                     background: r.id === m ? n ? o.well : o.surface : o.paper,
@@ -1564,7 +1575,7 @@ function Ye({
                     padding: "0 11px",
                     fontSize: 12,
                     fontWeight: r.id === m ? 600 : 500,
-                    fontFamily: A,
+                    fontFamily: T,
                     cursor: "pointer"
                   },
                   children: r.label
@@ -1578,17 +1589,17 @@ function Ye({
             {
               style: {
                 display: "grid",
-                gridTemplateColumns: u ? "repeat(auto-fit, minmax(200px, 1fr))" : "repeat(auto-fit, minmax(220px, 1fr))",
+                gridTemplateColumns: g ? "repeat(auto-fit, minmax(200px, 1fr))" : "repeat(auto-fit, minmax(220px, 1fr))",
                 gap: 8,
                 marginBottom: 12
               },
               children: [
-                u && /* @__PURE__ */ h(
+                g && /* @__PURE__ */ h(
                   "input",
                   {
-                    value: p,
-                    onChange: (r) => g(r.target.value),
-                    placeholder: z,
+                    value: f,
+                    onChange: (r) => u(r.target.value),
+                    placeholder: G,
                     "aria-label": "CryptGate server URL",
                     style: {
                       height: 32,
@@ -1597,7 +1608,7 @@ function Ye({
                       borderRadius: 6,
                       padding: "0 10px",
                       fontSize: 12.5,
-                      fontFamily: S,
+                      fontFamily: C,
                       color: o.ink
                     }
                   }
@@ -1605,8 +1616,8 @@ function Ye({
                 /* @__PURE__ */ h(
                   "input",
                   {
-                    value: L,
-                    onChange: (r) => O(r.target.value),
+                    value: O,
+                    onChange: (r) => $(r.target.value),
                     placeholder: "/v1/customers/*",
                     "aria-label": "Allowed paths",
                     style: {
@@ -1616,7 +1627,7 @@ function Ye({
                       borderRadius: 6,
                       padding: "0 10px",
                       fontSize: 12.5,
-                      fontFamily: S,
+                      fontFamily: C,
                       color: o.ink
                     }
                   }
@@ -1625,9 +1636,9 @@ function Ye({
                   "input",
                   {
                     type: "password",
-                    value: T,
-                    onChange: (r) => H(r.target.value),
-                    placeholder: w.upstreamKind === "https-api" ? "API key (held on server)" : "Optional key (auto-generated for echo)",
+                    value: _,
+                    onChange: (r) => A(r.target.value),
+                    placeholder: k.upstreamKind === "https-api" ? "API key (held on server)" : "Optional key (auto-generated for echo)",
                     "aria-label": "API key",
                     style: {
                       height: 32,
@@ -1636,7 +1647,7 @@ function Ye({
                       borderRadius: 6,
                       padding: "0 10px",
                       fontSize: 12.5,
-                      fontFamily: T ? S : A,
+                      fontFamily: _ ? C : T,
                       color: o.ink
                     }
                   }
@@ -1661,8 +1672,8 @@ function Ye({
                     "button",
                     {
                       type: "button",
-                      disabled: Z,
-                      onClick: () => void be(),
+                      disabled: ee,
+                      onClick: () => void ve(),
                       style: {
                         height: 32,
                         background: o.accentBg,
@@ -1672,38 +1683,38 @@ function Ye({
                         padding: "0 12px",
                         fontSize: 13,
                         fontWeight: 500,
-                        fontFamily: A,
+                        fontFamily: T,
                         cursor: "pointer"
                       },
-                      children: Z ? "Creating..." : `Create ${w.label} MCP proxy`
+                      children: ee ? "Creating..." : `Create ${k.label} MCP proxy`
                     }
                   ),
-                  /* @__PURE__ */ c("span", { style: { fontSize: 12, color: o.ink2, fontFamily: S }, children: [
-                    w.readOnly ? "read-only" : "read-write",
+                  /* @__PURE__ */ c("span", { style: { fontSize: 12, color: o.ink2, fontFamily: C }, children: [
+                    k.readOnly ? "read-only" : "read-write",
                     " ·",
                     " ",
-                    w.requireApproval ? "manual approval" : "auto",
+                    k.requireApproval ? "manual approval" : "auto",
                     " · 15m TTL"
                   ] })
                 ] }),
-                t && !u && /* @__PURE__ */ c(
+                t && !g && /* @__PURE__ */ c(
                   "button",
                   {
                     type: "button",
-                    onClick: () => f(!0),
+                    onClick: () => y(!0),
                     style: {
                       background: "transparent",
                       border: "none",
                       padding: 0,
                       fontSize: 11.5,
-                      fontFamily: S,
+                      fontFamily: C,
                       color: o.ink2,
                       cursor: "pointer",
                       textDecoration: "underline",
                       textUnderlineOffset: 2
                     },
                     children: [
-                      xe,
+                      Ce,
                       " · switch server"
                     ]
                   }
@@ -1711,7 +1722,7 @@ function Ye({
               ]
             }
           ),
-          J && /* @__PURE__ */ h(
+          Z && /* @__PURE__ */ h(
             "div",
             {
               style: {
@@ -1723,10 +1734,10 @@ function Ye({
                 color: o.ink,
                 marginBottom: 12
               },
-              children: J
+              children: Z
             }
           ),
-          l && /* @__PURE__ */ c(
+          d && /* @__PURE__ */ c(
             "div",
             {
               style: {
@@ -1748,18 +1759,18 @@ function Ye({
                       marginBottom: 8
                     },
                     children: [
-                      /* @__PURE__ */ c("strong", { style: { fontSize: 12.5, fontFamily: S }, children: [
-                        l.id,
+                      /* @__PURE__ */ c("strong", { style: { fontSize: 12.5, fontFamily: C }, children: [
+                        d.id,
                         " ·",
                         " ",
-                        l.revoked ? "revoked" : l.paused ? "paused" : "active",
+                        d.revoked ? "revoked" : d.paused ? "paused" : "active",
                         " (",
-                        l.callsUsed,
+                        d.callsUsed,
                         "/",
-                        l.maxCalls,
+                        d.maxCalls,
                         " ·",
                         " ",
-                        l.revoked ? "00m 00s" : Ve(l.expiresAt, U),
+                        d.revoked ? "00m 00s" : Xe(d.expiresAt, U),
                         ")"
                       ] }),
                       /* @__PURE__ */ c("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" }, children: [
@@ -1767,7 +1778,7 @@ function Ye({
                           "button",
                           {
                             type: "button",
-                            onClick: () => void we(),
+                            onClick: () => void Se(),
                             style: {
                               background: o.surface,
                               color: o.ink,
@@ -1777,15 +1788,15 @@ function Ye({
                               fontSize: 11.5,
                               cursor: "pointer"
                             },
-                            children: ue ? "Copied" : "Copy mcp.json"
+                            children: fe ? "Copied" : "Copy mcp.json"
                           }
                         ),
-                        !l.revoked && /* @__PURE__ */ c(Te, { children: [
+                        !d.revoked && /* @__PURE__ */ c(Ee, { children: [
                           /* @__PURE__ */ h(
                             "button",
                             {
                               type: "button",
-                              onClick: () => void ye(),
+                              onClick: () => void we(),
                               style: {
                                 background: o.surface,
                                 color: o.ink,
@@ -1802,7 +1813,7 @@ function Ye({
                             "button",
                             {
                               type: "button",
-                              onClick: () => void ve(),
+                              onClick: () => void ke(),
                               style: {
                                 background: o.surface,
                                 color: o.ink,
@@ -1812,14 +1823,14 @@ function Ye({
                                 fontSize: 11.5,
                                 cursor: "pointer"
                               },
-                              children: l.paused ? "Resume" : "Pause"
+                              children: d.paused ? "Resume" : "Pause"
                             }
                           ),
                           /* @__PURE__ */ h(
                             "button",
                             {
                               type: "button",
-                              onClick: () => void ke(),
+                              onClick: () => void xe(),
                               style: {
                                 background: o.surface,
                                 color: o.danger,
@@ -1846,15 +1857,15 @@ function Ye({
                       background: o.surface,
                       border: `1px solid ${o.rule}`,
                       borderRadius: 6,
-                      fontFamily: S,
+                      fontFamily: C,
                       fontSize: 11.5,
                       color: o.ink,
                       overflowX: "auto"
                     },
-                    children: V
+                    children: W
                   }
                 ),
-                l.pendingApprovals.map((r) => {
+                d.pendingApprovals.map((r) => {
                   const b = r.expiresAt ? Math.max(0, Math.ceil((r.expiresAt - U) / 1e3)) : 45;
                   return /* @__PURE__ */ c(
                     "div",
@@ -1890,7 +1901,7 @@ function Ye({
                                 r.reason,
                                 ")"
                               ] }),
-                              /* @__PURE__ */ c("span", { style: { fontFamily: S }, children: [
+                              /* @__PURE__ */ c("span", { style: { fontFamily: C }, children: [
                                 b,
                                 "s left"
                               ] })
@@ -1901,7 +1912,7 @@ function Ye({
                           "div",
                           {
                             style: {
-                              fontFamily: S,
+                              fontFamily: C,
                               fontSize: 11,
                               marginBottom: 8,
                               color: o.ink
@@ -1917,7 +1928,7 @@ function Ye({
                             "button",
                             {
                               type: "button",
-                              onClick: () => void q(r.ticketId, "approve"),
+                              onClick: () => void V(r.ticketId, "approve"),
                               style: {
                                 background: o.ok,
                                 color: "#ffffff",
@@ -1934,7 +1945,7 @@ function Ye({
                             "button",
                             {
                               type: "button",
-                              onClick: () => void q(r.ticketId, "approve-session"),
+                              onClick: () => void V(r.ticketId, "approve-session"),
                               style: {
                                 background: o.surface,
                                 color: o.ink,
@@ -1951,7 +1962,7 @@ function Ye({
                             "button",
                             {
                               type: "button",
-                              onClick: () => void q(r.ticketId, "deny"),
+                              onClick: () => void V(r.ticketId, "deny"),
                               style: {
                                 background: o.surface,
                                 color: o.danger,
@@ -1970,23 +1981,23 @@ function Ye({
                     r.ticketId
                   );
                 }),
-                l.events.length > 0 && /* @__PURE__ */ c(
+                d.events.length > 0 && /* @__PURE__ */ c(
                   "div",
                   {
                     style: {
                       marginTop: 10,
                       paddingTop: 10,
                       borderTop: `1px solid ${o.rule}`,
-                      fontFamily: S,
+                      fontFamily: C,
                       fontSize: 11.5
                     },
                     children: [
                       /* @__PURE__ */ c("div", { style: { fontSize: 11, color: o.ink2, marginBottom: 6 }, children: [
                         "Recent requests (",
-                        l.events.length,
+                        d.events.length,
                         ")"
                       ] }),
-                      l.events.slice(0, 6).map((r) => /* @__PURE__ */ c(
+                      d.events.slice(0, 6).map((r) => /* @__PURE__ */ c(
                         "div",
                         {
                           style: {
@@ -2036,11 +2047,11 @@ function Ye({
                 {
                   type: "button",
                   onClick: () => {
-                    ge(r.id), K((b) => b + 1);
+                    me(r.id), q((b) => b + 1);
                   },
                   style: {
-                    background: r.id === _.id ? o.accentBg : o.paper,
-                    color: r.id === _.id ? o.accentFg : o.ink2,
+                    background: r.id === I.id ? o.accentBg : o.paper,
+                    color: r.id === I.id ? o.accentFg : o.ink2,
                     border: `1px solid ${o.rule}`,
                     borderRadius: 6,
                     padding: "4px 9px",
@@ -2071,26 +2082,26 @@ function Ye({
                       fontSize: 12,
                       fontWeight: 600,
                       marginBottom: 4,
-                      fontFamily: S
+                      fontFamily: C
                     },
                     children: [
-                      P.verdict,
+                      E.verdict,
                       " · ",
-                      P.reasonCode
+                      E.reasonCode
                     ]
                   }
                 ),
-                /* @__PURE__ */ h("div", { style: { fontSize: 12.5, color: o.ink2 }, children: P.summary })
+                /* @__PURE__ */ h("div", { style: { fontSize: 12.5, color: o.ink2 }, children: E.summary })
               ]
             }
           ),
-          P.approvalTicket && P.verdict === "PENDING_APPROVAL" && /* @__PURE__ */ c("div", { style: { display: "flex", gap: 8 }, children: [
+          E.approvalTicket && E.verdict === "PENDING_APPROVAL" && /* @__PURE__ */ c("div", { style: { display: "flex", gap: 8 }, children: [
             /* @__PURE__ */ h(
               "button",
               {
                 type: "button",
                 onClick: () => {
-                  j.approveSession(P.approvalTicket.id), K((r) => r + 1);
+                  F.approveSession(E.approvalTicket.id), q((r) => r + 1);
                 },
                 style: {
                   background: o.ok,
@@ -2110,7 +2121,7 @@ function Ye({
               {
                 type: "button",
                 onClick: () => {
-                  j.banish(P.approvalTicket.id), K((r) => r + 1);
+                  F.banish(E.approvalTicket.id), q((r) => r + 1);
                 },
                 style: {
                   background: o.surface,
@@ -2132,6 +2143,6 @@ function Ye({
   );
 }
 export {
-  Ye as CryptGateCrewPanel,
-  Ye as default
+  Qe as CryptGateCrewPanel,
+  Qe as default
 };

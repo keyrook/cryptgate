@@ -1,6 +1,6 @@
 {
   "name": "cryptgate",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "Scoped temporary API proxies, Streamable HTTP MCP server, live human approvals, and offline secret scanner for coding agents.",
   "author": "Keyrook <hi@keyrook.com> (https://keyrook.com)",
