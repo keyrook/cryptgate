@@ -4,6 +4,10 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   plugins: [react()],
+  // Kiro Crew imports this bundle natively in the dashboard, where `process` is not defined.
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+  },
   resolve: {
     alias: {
       '@cryptgate/engine': resolve(__dirname, '../packages/engine/src/index.ts'),
@@ -16,7 +20,8 @@ export default defineConfig({
       fileName: () => 'index.mjs',
     },
     rollupOptions: {
-      external: ['react', 'react-dom'],
+      // Provided by the Kiro Crew host import map (same list as the official App Kit scaffold).
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
     },
     outDir: 'dist',
     emptyOutDir: true,
