@@ -65,8 +65,29 @@ CryptGate ships a spec-compliant `app.json`, a prebuilt ESM UI bundle committed 
 - **Full page:** `/apps/cryptgate` (sidebar icon via `ui/icon.svg` and `ui/icon-inactive.svg`)
 - **Chat side-panel tab:** `CryptGate Approvals` (`contributes.panelTabs`) so you can approve or deny live agent HTTP/MCP calls right beside your active chat
 - **Agents, skill, MCP, and cron:** `gatekeeper-ops`, `secret-exorcist`, `skills/zero-secret-ritual`, `npx -y cryptgate mcp`, and `nightly-secret-audit` (`0 2 * * *`)
-- **Install via custom registry:** point Kiro Crew at `https://raw.githubusercontent.com/keyrook/cryptgate/main/app-registry.json` (or install directly from `https://github.com/keyrook/cryptgate`)
 - **Instant browser preview (no Kiro Crew install needed):** open the **Kiro app** tab at https://cryptgate.keyrook-labs.workers.dev
+
+To install and use it in Kiro Crew:
+
+1. **Install the app** from the GitHub repo:
+
+   ```bash
+   kirocrew app install https://github.com/keyrook/cryptgate
+   ```
+
+   Or add the repo as a registry in Kiro Crew's `config.json` (the root `app-registry.json` is its index):
+
+   ```json
+   { "registries": [{ "name": "keyrook", "repo": "https://github.com/keyrook/cryptgate", "branch": "main" }] }
+   ```
+
+2. **Start the local server the panel talks to:**
+
+   ```bash
+   npx cryptgate serve
+   ```
+
+   Kiro Crew's dashboard only lets app pages connect to loopback addresses, so inside Crew the CryptGate page and side panel use `http://127.0.0.1:4173` instead of the hosted Worker. `cryptgate serve` (1.0.2+) allows CORS for loopback origins only.
 
 ## Local development
 
